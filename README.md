@@ -1,5 +1,7 @@
 # Mizan
 
+[Open the live web app](https://abysswatcher2.github.io/Mizan/)
+
 Mizan is a local-first personal ledger for tracking expenses, income, and what you’re saving for. Log money by hand and see how each entry affects your accounts, budgets, and plans.
 
 ![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/overview.png)
@@ -34,9 +36,9 @@ Open [http://localhost:4173](http://localhost:4173).
 
 ## Home-screen installation and offline use
 
-To install on a phone, serve `dist/` over HTTPS. In iPhone Safari, choose **Share → Add to Home Screen**. In Android Chrome, choose **Install app** or **Add to Home screen**. Open the app online once to prepare offline access.
+To install on a phone, open the live web app over HTTPS. In iPhone Safari, choose **Share → Add to Home Screen**. In Android Chrome, choose **Install app** or **Add to Home screen**. Open the app online once to prepare offline access.
 
-To host on GitHub Pages, publish the contents of `dist/` as the Pages artifact. Asset URLs are relative, so the app can run under a repository subpath. Update the cache version in `dist/sw.js` when changing the app shell.
+GitHub Pages serves the root of the `gh-pages` branch. Update that branch with the contents of `dist/` when publishing a new version. Update the cache version in `dist/sw.js` when changing the app shell.
 
 ## Data and backups
 
