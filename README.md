@@ -61,7 +61,7 @@ Your personal ledger is stored in the current browser on the current device. Miz
 
 ## Development
 
-Mizan is plain HTML, CSS, and JavaScript. It uses [Source Sans 3](dist/fonts/source-sans-3-OFL.txt), bundled with the app so the same typography is available offline. GitHub Pages serves the root of the `gh-pages` branch. To publish a new version, update that branch with the contents of `dist/` and increment the service worker cache version in `dist/sw.js` when app files change.
+Mizan is plain HTML, CSS, and JavaScript. It uses [Source Sans 3](dist/fonts/source-sans-3-OFL.txt), bundled with the app so the same typography is available offline. The Pages workflow checks the app and deploys `dist/` when app files change on `main`. It requires **GitHub Actions** as the source under **Settings → Pages → Build and deployment**. Increment the service worker cache version in `dist/sw.js` when app files change so installed copies can pick up the update.
 
 Use Node.js to run the checks.
 
