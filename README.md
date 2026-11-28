@@ -10,7 +10,7 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
 3. Use **Settings → Data & backups** to save a copy of your ledger.
 
-![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/overview.png)
+![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/screenshots/overview-source-sans.png)
 
 ## What you can track
 
@@ -22,11 +22,11 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 ## Mobile and budgeting
 
 <p>
-  <img src="docs/mobile-overview.png" width="290" alt="Mizan overview on a phone">
-  <img src="docs/mobile-entry.png" width="290" alt="Amount-first expense entry on a phone">
+  <img src="docs/screenshots/mobile-overview-source-sans.png" width="290" alt="Mizan overview on a phone">
+  <img src="docs/screenshots/mobile-entry-source-sans.png" width="290" alt="Amount-first expense entry on a phone">
 </p>
 
-![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/budgets.png)
+![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/screenshots/budgets-source-sans.png)
 
 All four screenshots show the sample ledger.
 
