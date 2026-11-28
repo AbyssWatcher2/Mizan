@@ -53,6 +53,22 @@ test('the app renders navigation and posts entries into persistent local storage
     await submit({amount:'3.20',date:'2026-11-24',account:'cash',name:'',note:''});
     const after = JSON.parse(storage.get('mizan-ledger-v1'));
     assert.equal(after.transactions[1].original,saved.transactions[0].id);
+    click('new-entry');
+    assert.match(dialog.innerHTML,/<option value="EGP" selected>/);
+    assert.match(dialog.innerHTML,/<option value="USD"/);
+    dialog.querySelector = selector => selector === 'form' ? {fields:{amount:'10.00',entryCurrency:'USD',account:'cash',category:'food',date:'2026-11-23',name:'USD purchase',note:''}} : null;
+    handlers.change({target:{name:'entryCurrency',value:'USD',form:{id:'dialog-form'}}});
+    assert.match(dialog.innerHTML,/Exchange rate/);
+    await submit({amount:'10.00',exchangeRate:'50',account:'cash',category:'food',date:'2026-11-23',name:'USD purchase',note:''});
+    const dollar = JSON.parse(storage.get('mizan-ledger-v1')).transactions[2];
+    assert.equal(dollar.amount,50000);
+    assert.deepEqual(dollar.foreign,{currency:'USD',amount:1000,rate:50});
+    click('edit-entry',{id:dollar.id});
+    click('refund-entry');
+    await submit({amount:'2.50',account:'cash',date:'2026-11-24',name:'',note:''});
+    const refund = JSON.parse(storage.get('mizan-ledger-v1')).transactions[3];
+    assert.equal(refund.amount,12500);
+    assert.deepEqual(refund.foreign,{currency:'USD',amount:250,rate:50});
     for (const view of ['accounts','plan','insights','settings']) {
       click('go',{view});
       assert.match(root.innerHTML,new RegExp('<h1>' + view[0].toUpperCase() + view.slice(1) + '</h1>'));

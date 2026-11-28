@@ -30,10 +30,27 @@ export function minor(value) {
   return Math.abs(amount) <= 99999999999 ? amount : NaN;
 }
 
+export const entryCurrencyOptions = base => [...new Set([base, 'EGP', 'USD'])];
+export const enteredAmount = entry => entry.foreign?.amount ?? entry.amount;
+export function exchangeRate(value) {
+  const normalized = String(value).trim().replace(',', '.');
+  if (!/^(?:\d+(?:\.\d{0,8})?|\.\d{1,8})$/.test(normalized)) return NaN;
+  const rate = Number(normalized);
+  return rate > 0 && rate <= 1000000 ? rate : NaN;
+}
+export function convertAmount(amount, rate) {
+  const units = BigInt(Math.round(rate * 1e8));
+  return Number((BigInt(amount) * units + 50000000n) / 100000000n);
+}
+export function hasLedgerAmounts(ledger) {
+  return [ledger.transactions, ledger.bills, ledger.budgets, ledger.goals, ledger.favorites].some(list => list.length)
+    || ledger.accounts.some(account => account.opening !== 0) || ledger.projects.some(project => project.budget !== 0);
+}
+
 export function emptyLedger() {
   return {
     version: 1,
-    settings: { currency: 'USD', dateStyle: 'short', theme: 'system', startDay: 1, hide: false },
+    settings: { currency: 'EGP', dateStyle: 'short', theme: 'system', startDay: 1, hide: false },
     accounts: [{ id: 'cash', name: 'Cash', type: 'cash', opening: 0 }],
     categories: [
       ['home', 'Housing', 'house'], ['groceries', 'Groceries', 'basket'], ['food', 'Food & drink', 'coffee'],
@@ -182,6 +199,22 @@ export function validLedger(data) {
   const accountExists = id => accounts.some(a => a.id === id);
   const categoryExists = (id, type) => categories.some(c => c.id === id && c.type === type);
   if (!itemsValid(projects, p => nameString(p.name) && amountValid(p.budget) && p.budget >= 0 && optionalText(p.note))) return false;
+  const validForeign = entry => {
+    const foreign = entry.foreign;
+    if (foreign === undefined) return true;
+    if (!foreign || !entryCurrencyOptions(settings.currency).slice(1).includes(foreign.currency)
+      || !positive(foreign.amount) || typeof foreign.rate !== 'number' || !Number.isFinite(exchangeRate(foreign.rate.toFixed(8)))
+      || foreign.rate !== Number(foreign.rate.toFixed(8))) return false;
+    if (entry.type !== 'refund' && convertAmount(foreign.amount, foreign.rate) !== entry.amount) return false;
+    if (!entry.parts) return foreign.parts === undefined;
+    if (!Array.isArray(foreign.parts) || foreign.parts.length !== entry.parts.length || !foreign.parts.every(positive)) return false;
+    let total = 0;
+    return foreign.parts.every((amount,index) => {
+      const previous = convertAmount(total,foreign.rate);
+      total += amount;
+      return entry.parts[index].amount === convertAmount(total,foreign.rate) - previous;
+    }) && total === foreign.amount;
+  };
   const validDraft = t => nameString(t.name) && positive(t.amount) && accountExists(t.account) && dateValid(t.date)
     && optionalText(t.note) && (t.project === '' || projects.some(p => p.id === t.project))
     && (t.billId === undefined || (idString(t.billId) && dateValid(t.due)))
@@ -191,16 +224,21 @@ export function validLedger(data) {
         && (t.parts === undefined || (t.type === 'expense' && Array.isArray(t.parts) && t.parts.length >= 2 &&
           t.parts.every(p => p && positive(p.amount) && categoryExists(p.category,'expense')) &&
           t.parts.reduce((sum,p) => sum+p.amount,0) === t.amount)));
-  if (!itemsValid(transactions, validDraft) || !itemsValid(favorites, t => validDraft(t) && ['expense','income','transfer'].includes(t.type))) return false;
+  if (!itemsValid(transactions, t => validDraft(t) && validForeign(t)) || !itemsValid(favorites, t => validDraft(t) && validForeign(t) && ['expense','income','transfer'].includes(t.type))) return false;
   const postings = transactions.filter(t => t.billId).map(t => JSON.stringify([t.billId,t.due]));
   if (new Set(postings).size !== postings.length) return false;
   const originalTotals = new Map(transactions.filter(t => t.type === 'expense').map(t => [t.id, t]));
   const refundTotals = new Map();
+  const nativeRefundTotals = new Map();
   for (const refund of transactions.filter(t => t.type === 'refund')) {
     const original = originalTotals.get(refund.original);
     const sum = (refundTotals.get(refund.original) || 0) + refund.amount;
-    if (!original || refund.date < original.date || sum > original.amount) return false;
+    const nativeSum = (nativeRefundTotals.get(refund.original) || 0) + enteredAmount(refund);
+    if (!original || refund.date < original.date || sum > original.amount || nativeSum > enteredAmount(original)
+      || refund.foreign?.currency !== original.foreign?.currency || refund.foreign?.rate !== original.foreign?.rate
+      || ((nativeSum === enteredAmount(original)) !== (sum === original.amount))) return false;
     refundTotals.set(refund.original, sum);
+    nativeRefundTotals.set(refund.original, nativeSum);
   }
   return itemsValid(bills, b => nameString(b.name) && ['bill','subscription','paycheck'].includes(b.kind) && positive(b.amount)
     && dateValid(b.start) && Object.hasOwn(intervals,b.interval) && accountExists(b.account) && categoryExists(b.category,b.kind === 'paycheck' ? 'income' : 'expense'))

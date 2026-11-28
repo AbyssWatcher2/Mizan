@@ -1,4 +1,4 @@
-import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger } from './model.js';
+import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts } from './model.js';
 
 const glyphs = {
   brand:'M4 7h16M12 7v12M8 19h8M6 7l-3 7h6l-3-7m12 0-3 7h6l-3-7', home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6',
@@ -118,9 +118,8 @@ window.addEventListener('hashchange', () => {
 });
 
 const formatters = new Map();
-function money(value) {
+function money(value, currency = ledger.settings.currency) {
   if (ledger.settings.hide) return '••••';
-  const currency = ledger.settings.currency;
   if (!formatters.has(currency)) formatters.set(currency,new Intl.NumberFormat(undefined,{style:'currency',currency}));
   return formatters.get(currency).format(value / 100);
 }
@@ -224,7 +223,8 @@ function activityRow(entry) {
   return `<button type="button" class="item-row activity-row" data-action="edit-entry" ${attrId(entry.id)}>${rowIcon(glyph)}
     <span><strong>${e(entry.name)}</strong><small class="desktop-label">${e(dateText(entry.date))}</small><small class="compact-label">${e(category)} · ${e(dateText(entry.date))}</small></span>
     <span class="row-cell">${e(category)}</span><span class="row-cell">${e(account)}</span>
-    <span class="sign ${['income','refund'].includes(entry.type) ? 'positive' : ''}">${ledger.settings.hide ? '••••' : e(signal + money(entry.amount))}</span></button>`;
+    <span class="sign ${['income','refund'].includes(entry.type) ? 'positive' : ''}">${ledger.settings.hide ? '••••' : e(signal + money(enteredAmount(entry),entry.foreign?.currency))}
+    ${entry.foreign && !ledger.settings.hide ? `<small>${e(money(entry.amount))}</small>` : ''}</span></button>`;
 }
 const tableHead = '<div class="table-head"><span></span><span>Entry</span><span>Category</span><span>Account</span><span>Amount</span></div>';
 function balanceRows() {
@@ -412,8 +412,9 @@ function insightsPage() {
 
 function settingsPage() {
   const s = ledger.settings;
+  const currencyLocked = hasLedgerAmounts(ledger);
   const prefs = `<form id="preferences"><div class="settings-fields">
-    ${label('Currency',select('currency',currencies.map(c => [c,c]),s.currency))}
+    ${label('Ledger currency',select('currency',currencies.map(c => [c,c]),s.currency,currencyLocked ? 'disabled' : ''))}
     ${label('Date format',select('dateStyle',[['short','Short'],['long','Long'],['iso','Year-month-day']],s.dateStyle))}
     ${label('Appearance',select('theme',[['system','Match device'],['light','Light'],['dark','Dark']],s.theme))}
     ${label('Cycle start day',select('startDay',Array.from({length:28},(_,i) => [String(i+1),`Day ${i+1}`]),String(s.startDay)))}
@@ -425,7 +426,7 @@ function settingsPage() {
     ${button('Download backup','backup','secondary','download')}${button('Restore backup','restore','secondary')}${button('Export CSV','csv','secondary','download')}</div></div>`;
   const install = `<p class="small muted">On iPhone, open Mizan in Safari and choose <strong>Share → Add to Home Screen</strong>. On Android, open it in Chrome and choose <strong>Install app</strong> or <strong>Add to Home screen</strong> from the menu.</p>`;
   return heading('Settings') + `<div class="page-stack"><div class="split-grid">
-    <div class="page-stack">${panel('Preferences',prefs,'','Changing currency updates the display currency. It keeps the recorded amounts.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}</div>
+    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}</div>
     ${panel('Categories',rows,button('Add category','edit-category','secondary','plus'),'Rename, reorder, or archive categories.')}</div></div>`;
 }
 
@@ -488,11 +489,22 @@ function drawEntry(keepFocus = false) {
   const { existing, draft = {}, source, due, original, isDuplicate = false } = entryContext;
   const values = { ...existing, ...draft };
   const type = original || existing?.type === 'refund' ? 'refund' : values.type || 'expense';
-  const partList = values.parts;
+  const entered = values.foreign;
+  const partList = values.parts?.map((part,index) => ({...part,amount:entered?.parts?.[index] ?? part.amount}));
   const recentCategories = type === 'expense' || type === 'income' ? [...new Set(sortEntries(ledger.transactions).filter(item => item.type === type).map(item => item.category))]
     .filter(id => id && !cat(id)?.archived).slice(0,3) : [];
   const category = values.category || recentCategories[0];
   const refundOriginal = original || txn(existing?.original);
+  const base = ledger.settings.currency;
+  const locked = Boolean(refundOriginal || linkedRefunds(existing).length);
+  const currency = draft.entryCurrency ?? (refundOriginal || values).foreign?.currency ?? base;
+  const rate = Object.hasOwn(draft,'rate') ? draft.rate : (refundOriginal || values).foreign?.rate;
+  const currencyField = locked
+    ? `<div class="field"><span>Currency</span><strong>${e(currency)}</strong></div>`
+    : label('Currency',select('entryCurrency',entryCurrencyOptions(base).map(c => [c,c]),currency));
+  const rateField = currency === base ? '' : locked
+    ? `<p class="small muted">1 ${e(currency)} = ${e(rate)} ${e(base)}</p>`
+    : label(`Exchange rate (1 ${currency} in ${base})`,textInput('exchangeRate',rate || '', 'inputmode="decimal" maxlength="18" required'));
   const favorites = !existing && !source && !refundOriginal && ledger.favorites.length ? `<div class="inline-actions"><span class="small muted">Favorites</span>${ledger.favorites.slice(0,5).map(f => idButton(f.name,'favorite-entry',f.id,'ghost')).join('')}${ledger.favorites.length > 5 ? button('All favorites','entry-settings','link-btn') : ''}</div>` : '';
   const choices = source || refundOriginal ? '' : `<div class="entry-type" role="group" aria-label="Entry type">${[['expense','Expense'],['income','Income'],['transfer','Transfer']].map(([key,title]) => `<button type="button" data-action="entry-type" data-kind="${key}" aria-pressed="${key === type}" ${key === 'transfer' && ledger.accounts.length < 2 ? 'disabled title="Add another account to make a transfer"' : ''} ${(linkedRefunds(existing).length || existing?.billId) && key !== existing?.type ? 'disabled' : ''}>${title}</button>`).join('')}</div>`;
   const accounts = accountOptions();
@@ -507,9 +519,11 @@ function drawEntry(keepFocus = false) {
     ...(existing.type === 'expense' ? [button('Refund','refund-entry','ghost')] : []),
     ...(existing.type !== 'refund' ? [button('Duplicate','duplicate-entry','ghost'),button('Save favorite','save-existing-favorite','ghost')] : []),
   ].join('') : '';
-  const remaining = refundOriginal ? refundOriginal.amount - linkedRefunds(refundOriginal).filter(item => item.id !== existing?.id).reduce((sum,item) => sum + item.amount,0) : 0;
-  const content = `${favorites}${choices}${label(`Amount (${ledger.settings.currency})`,amountInput('amount',values.amount ?? (refundOriginal ? remaining : undefined)),'entry-amount')}
-    ${refundOriginal ? `<p class="small muted">${e(money(remaining))} available to refund.</p>` : ''}
+  const otherRefunds = refundOriginal ? linkedRefunds(refundOriginal).filter(item => item.id !== existing?.id) : [];
+  const remaining = refundOriginal ? enteredAmount(refundOriginal) - otherRefunds.reduce((sum,item) => sum + enteredAmount(item),0) : 0;
+  const remainingBase = refundOriginal ? refundOriginal.amount - otherRefunds.reduce((sum,item) => sum + item.amount,0) : 0;
+  const content = `${favorites}${choices}<div class="entry-money">${label('Amount',amountInput('amount',entered?.amount ?? values.amount ?? (refundOriginal ? remaining : undefined)),'entry-amount')}${currencyField}</div>${rateField}
+    ${refundOriginal ? `<p class="small muted">${e(money(remaining,currency))} available to refund.</p>` : ''}
     <div class="form-grid">${label(type === 'transfer' ? 'From account' : 'Account',select('account',accounts,sourceAccount,'required'))}${categoryField}</div>${categoryExtras}
     <div class="form-grid">${label('Description',textInput('name',values.name || '','maxlength="100" placeholder="Optional"'))}${label('Date',dateInput('date',values.date || today()))}</div>
     ${type === 'expense' || type === 'income' ? label('Trip or project',select('project',[['','None'],...projectOptions()],values.project || '')) : ''}
@@ -518,7 +532,17 @@ function drawEntry(keepFocus = false) {
     ${editingTools ? `<div class="inline-actions">${editingTools}</div>` : ''}`;
   const title = existing ? 'Edit entry' : source ? 'Confirm occurrence' : refundOriginal ? 'Record refund' : isDuplicate ? 'Duplicate entry' : 'New entry';
   showDialog(title,content,data => {
-    const amount = positiveAmount(data.get('amount'));
+    const nativeAmount = positiveAmount(data.get('amount'));
+    const foreignRate = currency === base ? undefined : locked ? rate : exchangeRate(data.get('exchangeRate'));
+    if (currency !== base && !Number.isFinite(foreignRate)) throw new Error('Enter a positive exchange rate with up to eight decimal places.');
+    if (refundOriginal && nativeAmount > remaining) throw new Error('The refund exceeds the unrefunded amount.');
+    const converted = foreignRate ? convertAmount(nativeAmount,foreignRate) : nativeAmount;
+    let amount = converted;
+    if (refundOriginal && foreignRate) {
+      if (existing && nativeAmount === enteredAmount(existing)) amount = existing.amount;
+      else amount = nativeAmount === remaining ? remainingBase : Math.min(converted,remainingBase - 1);
+    }
+    if (amount < 1 || amount > 99999999999) throw new Error('The converted amount is outside the supported range.');
     const date = data.get('date');
     const account = data.get('account');
     const name = data.get('name').trim() || (type === 'transfer' ? 'Transfer' : type === 'refund' ? `Refund · ${refundOriginal.name}`.slice(0,100) : cat(data.get('category'))?.name || 'Split expense');
@@ -526,18 +550,28 @@ function drawEntry(keepFocus = false) {
       id:existing?.id || uid(), type, amount, date, account, name, project:data.get('project') || '',
       note:data.get('note').trim(), created:existing?.created || Date.now(),
     };
+    if (foreignRate) entry.foreign = {currency,amount:nativeAmount,rate:foreignRate};
     if (type === 'transfer') {
       entry.to = data.get('to');
       if (!entry.to || entry.to === account) throw new Error('Choose two different accounts.');
     } else if (type === 'refund') {
-      if (amount > remaining) throw new Error('The refund exceeds the unrefunded amount.');
       if (date < refundOriginal.date) throw new Error('The refund date must be on or after the original expense.');
       entry.original = refundOriginal.id;
     } else if (partList) {
       const partCategories = data.getAll('partCategory');
       entry.parts = data.getAll('partAmount').map((value,index) => ({category:partCategories[index],amount:positiveAmount(value)}));
       if (entry.parts.length < 2) throw new Error('Add at least two category rows, or use one category.');
-      if (entry.parts.reduce((sum,part) => sum + part.amount,0) !== amount) throw new Error('Split amounts must add up to the entry amount.');
+      if (entry.parts.reduce((sum,part) => sum + part.amount,0) !== nativeAmount) throw new Error('Split amounts must add up to the entry amount.');
+      if (foreignRate) {
+        entry.foreign.parts = entry.parts.map(part => part.amount);
+        let total = 0;
+        for (const part of entry.parts) {
+          const previous = convertAmount(total,foreignRate);
+          total += part.amount;
+          part.amount = convertAmount(total,foreignRate) - previous;
+          if (part.amount < 1) throw new Error('Each split must convert to at least 0.01 in the ledger currency.');
+        }
+      }
       entry.category = entry.parts[0].category;
     } else {
       entry.category = data.get('category');
@@ -548,7 +582,7 @@ function drawEntry(keepFocus = false) {
       entry.due = due || existing.due;
     }
     const refunds = linkedRefunds(existing);
-    if (refunds.length && (amount < refunds.reduce((sum,r) => sum + r.amount,0) || refunds.some(r => r.date < date))) throw new Error('The amount and date must cover the refunds already linked to this expense.');
+    if (refunds.length && (nativeAmount < refunds.reduce((sum,r) => sum + enteredAmount(r),0) || amount < refunds.reduce((sum,r) => sum + r.amount,0) || refunds.some(r => r.date < date))) throw new Error('The amount and date must cover the refunds already linked to this expense.');
     update(next => {
       put(next.transactions,entry);
       if (data.get('favorite')) next.favorites.push(makeFavorite(entry));
@@ -563,7 +597,9 @@ function captureDraft() {
   const parts = partAmounts.map((value,i) => ({category:partCategories[i],amount:minor(value)}));
   const rawAmount = data.get('amount');
   return {
-    ...entryContext.draft, amount:minor(rawAmount), date:data.get('date'), account:data.get('account'),
+    ...entryContext.draft, foreign:undefined, amount:minor(rawAmount),
+    entryCurrency:data.get('entryCurrency') ?? entryContext.draft?.entryCurrency,
+    rate:data.get('exchangeRate') ?? entryContext.draft?.rate ?? entryContext.existing?.foreign?.rate, date:data.get('date'), account:data.get('account'),
     name:data.get('name'), note:data.get('note'), category:data.get('category'),
     project:data.get('project') || '', to:data.get('to'), favorite:Boolean(data.get('favorite')),
     parts:parts.length ? parts : undefined,
@@ -700,9 +736,9 @@ const csvText = value => {
   return '"' + text.replaceAll('"','""') + '"';
 };
 function exportCsv() {
-  const rows = [['Date','Type','Description','Amount','Currency','Account','To account','Category','Category split','Project','Note','Entry ID','Original expense ID','Scheduled date']];
+  const rows = [['Date','Type','Description','Amount','Currency','Ledger amount','Ledger currency','Exchange rate','Account','To account','Category','Category split','Project','Note','Entry ID','Original expense ID','Scheduled date']];
   for (const entry of sortEntries(ledger.transactions)) {
-    rows.push([entry.date,entry.type,entry.name,formAmount(entry.amount),ledger.settings.currency,acc(entry.account)?.name,
+    rows.push([entry.date,entry.type,entry.name,formAmount(enteredAmount(entry)),entry.foreign?.currency ?? ledger.settings.currency,formAmount(entry.amount),ledger.settings.currency,entry.foreign?.rate,acc(entry.account)?.name,
       acc(entry.to)?.name,entryCategory(entry),entry.parts?.map(p => `${cat(p.category)?.name}: ${formAmount(p.amount)}`).join(' | '),
       ledger.projects.find(p => p.id === getProject(entry))?.name,entry.note,entry.id,entry.original,entry.due]);
   }
@@ -927,7 +963,7 @@ document.addEventListener('submit', async event => {
     const startDay = Number(data.get('startDay'));
     const previousDay = ledger.settings.startDay;
     update(next => {
-      next.settings = {currency:data.get('currency'),dateStyle:data.get('dateStyle'),theme:data.get('theme'),startDay,hide:Boolean(data.get('hide'))};
+      next.settings = {currency:hasLedgerAmounts(next) ? next.settings.currency : data.get('currency'),dateStyle:data.get('dateStyle'),theme:data.get('theme'),startDay,hide:Boolean(data.get('hide'))};
     },'Preferences saved.');
     if (startDay !== previousDay) period = cycleKey(today(),startDay);
   } catch (error) {
@@ -948,6 +984,11 @@ document.addEventListener('change', event => {
     document.querySelector('#activity-range')?.focus();
   }
   if (target.form?.id !== 'dialog-form') return;
+  if (target.name === 'entryCurrency') {
+    entryContext.draft = {...captureDraft(),entryCurrency:target.value,rate:undefined};
+    drawEntry(true);
+    dialog.querySelector('[name="entryCurrency"]')?.focus({preventScroll:true});
+  }
   if (target.name === 'kind' && dialog.querySelector('[name="interval"]')) {
     const picker = dialog.querySelector('[name="category"]');
     picker.innerHTML = categoryOptions(target.value === 'paycheck' ? 'income' : 'expense',picker.value).map(([key,name]) => option(key,name,picker.value)).join('');

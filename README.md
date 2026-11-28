@@ -57,7 +57,7 @@ Your personal ledger is stored in the current browser on the current device. Miz
 - Refunds reduce spending in the period when they’re received. Refunds on split purchases apply to the original categories in entry order.
 - Recurring items appear as upcoming or overdue until you confirm them. Confirming records one transaction.
 - Savings contributions track earmarked money. Record an account transfer separately when moving it.
-- Currency is a ledger-wide display setting. It preserves the amounts already recorded.
+- New ledgers use EGP. Choose EGP or USD on an entry. For an entry in a different currency, enter the exchange rate to record its value in the ledger currency. Activity and CSV export include the original and converted amounts. Existing ledgers retain their currency and amounts.
 
 ## Development
 
