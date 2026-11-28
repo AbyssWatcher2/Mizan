@@ -1,8 +1,14 @@
 # Mizan
 
-[Open the live web app](https://abysswatcher2.github.io/Mizan/)
+**[Open Mizan on GitHub Pages](https://abysswatcher2.github.io/Mizan/)**
 
-Mizan is a local-first personal ledger for tracking expenses, income, and what you’re saving for. Log money by hand and see how each entry affects your accounts, budgets, and plans.
+Mizan is a local-first personal finance web app. Log expenses and income by hand, track your account balances, and see what you have left in your budget. Your ledger stays in your browser on your device.
+
+## Get started
+
+1. Open the app and explore the sample ledger.
+2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
+3. Use **Settings → Data & backups** to save a copy of your ledger.
 
 ![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/overview.png)
 
@@ -22,7 +28,7 @@ Mizan is a local-first personal ledger for tracking expenses, income, and what y
 
 ![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/budgets.png)
 
-Screenshots show Mizan’s sample ledger. Choose **Open my ledger** to start your own.
+All four screenshots show the sample ledger.
 
 ## Run locally
 
@@ -36,9 +42,10 @@ Open [http://localhost:4173](http://localhost:4173).
 
 ## Home-screen installation and offline use
 
-To install on a phone, open the live web app over HTTPS. In iPhone Safari, choose **Share → Add to Home Screen**. In Android Chrome, choose **Install app** or **Add to Home screen**. Open the app online once to prepare offline access.
+Open the live app online once so it can prepare for offline use.
 
-GitHub Pages serves the root of the `gh-pages` branch. Update that branch with the contents of `dist/` when publishing a new version. Update the cache version in `dist/sw.js` when changing the app shell.
+- **iPhone (Safari)** — Tap **Share → Add to Home Screen**.
+- **Android (Chrome)** — From the menu, choose **Install app** or **Add to Home screen**.
 
 ## Data and backups
 
@@ -54,7 +61,9 @@ Your personal ledger is stored in the current browser on the current device. Miz
 
 ## Development
 
-Mizan is plain HTML, CSS, and JavaScript. Use Node.js to run the checks.
+Mizan is plain HTML, CSS, and JavaScript. GitHub Pages serves the root of the `gh-pages` branch. To publish a new version, update that branch with the contents of `dist/` and increment the service worker cache version in `dist/sw.js` when app files change.
+
+Use Node.js to run the checks.
 
 ```sh
 npm run build
