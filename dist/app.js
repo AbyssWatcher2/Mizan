@@ -1,4 +1,4 @@
-import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts } from './model.js';
+import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, addStarterCategories } from './model.js';
 
 const glyphs = {
   brand:'M4 7h16M12 7v12M8 19h8M6 7l-3 7h6l-3-7m12 0-3 7h6l-3-7', home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6',
@@ -42,7 +42,7 @@ function loadPersonal() {
   if (raw === null) return emptyLedger();
   try {
     const parsed = JSON.parse(raw);
-    if (validLedger(parsed)) return parsed;
+    if (validLedger(parsed)) return addStarterCategories(parsed);
   } catch { /* Preserve unreadable data until the owner explicitly replaces it. */ }
   readError = true;
   return emptyLedger();
@@ -95,7 +95,7 @@ window.addEventListener('storage', event => {
   try {
     const updated = JSON.parse(event.newValue);
     if (validLedger(updated)) {
-      personal = updated;
+      personal = addStarterCategories(updated);
       if (mode === 'personal') {
         if (dialog.open) dialog.close();
         ledger = personal;
@@ -308,7 +308,7 @@ function breakdown(totals, limit = 5) {
     position += 100 * value / positiveSum;
     return `${palette[cat(key)?.color || 0]} ${start.toFixed(3)}% ${Math.min(100,position).toFixed(3)}%`;
   });
-  const rows = sorted.slice(0,limit).map(([key,value]) => `<button class="legend-row" data-action="drill" data-kind="category" ${attrId(key)}><span class="dot" style="--dot:${palette[cat(key)?.color || 0]}"></span><span class="label">${e(cat(key)?.name || 'Uncategorized')}</span>${amt(value)}</button>`).join('');
+  const rows = sorted.slice(0,limit).map(([key,value]) => `<button class="legend-row" data-action="drill" data-kind="spending" ${attrId(key)}><span class="dot" style="--dot:${palette[cat(key)?.color || 0]}"></span><span class="label">${e(cat(key)?.name || 'Uncategorized')}</span>${amt(value)}</button>`).join('');
   return `<div class="pie-layout"><div class="donut"${stops.length && !ledger.settings.hide ? ` style="--stops:${stops.join(',')}"` : ''}>${amt(totals.expense)}</div><div class="legend">${rows}</div></div>`;
 }
 function activityRow(entry) {
@@ -356,8 +356,19 @@ const amountInput = (name,value = '',required = true) => textInput(name,formAmou
 const textArea = (name,value) => `<textarea name="${name}" maxlength="2000">${e(value)}</textarea>`;
 const accountOptions = () => ledger.accounts.map(a => [a.id,a.name]);
 const projectOptions = () => ledger.projects.map(p => [p.id,p.name]);
-function categoryOptions(kind, selected, excluded = []) {
-  return ledger.categories.filter(c => (!kind || c.type === kind) && (!c.archived || selected === c.id) && !excluded.includes(c.id)).map(c => [c.id,c.name + (c.archived ? ' (archived)' : '')]);
+function categoryPicker(name, selected, {first = 'expense', attrs = 'required', overall = false, used = []} = {}) {
+  const other = first === 'expense' ? 'income' : 'expense';
+  const groups = [first,other].map(type => {
+    const choices = ledger.categories.filter(c => c.type === type && (!c.archived || selected === c.id));
+    const options = choices.map(c => {
+      const inUse = used.includes(c.id);
+      const suffix = c.archived ? ' (archived)' : inUse ? ' (budget exists)' : '';
+      return `<option value="${e(c.id)}" ${c.id === selected ? 'selected' : ''} ${inUse ? 'disabled' : ''}>${e(c.name + suffix)}</option>`;
+    });
+    const title = type === 'expense' ? 'Expense categories' : 'Income categories';
+    return options.length ? `<optgroup label="${title}">${options.join('')}</optgroup>` : '';
+  });
+  return `<select name="${e(name)}" ${attrs}>${overall ? option('','Overall spending',selected) : ''}${groups.join('')}</select>`;
 }
 function filteredActivity() {
   const scope = filters.range === 'period' ? periodEntries() : ledger.transactions;
@@ -457,7 +468,7 @@ function budgetsContent() {
     return `<section class="panel"><h2>${e(word)}</h2><div class="account-amount">${amt(Math.abs(remaining),remaining < 0 && !ledger.settings.hide ? 'negative' : '')}</div>
       <p class="small muted">${ledger.settings.hide ? 'Amount hidden' : remaining < 0 ? 'Over budget' : 'Left to spend'}</p>
       ${progress(used,budget.amount)}<div class="progress-info"><span>${amt(used)} spent</span><span>${amt(budget.amount)} limit</span></div>
-      <div class="inline-actions">${button('Entries','drill','secondary','',`data-kind="${budget.category ? 'category' : 'spending'}" ${attrId(budget.category)}`)}${idButton('Edit','edit-budget',budget.id,'ghost')}</div></section>`;
+      <div class="inline-actions">${button('Entries','drill','secondary','',`data-kind="spending" ${attrId(budget.category)}`)}${idButton('Edit','edit-budget',budget.id,'ghost')}</div></section>`;
   });
   return `<div class="inline-actions section-tools">${periodControl()}${button('Add budget','edit-budget','primary','plus')}</div>${cards.length ? `<div class="record-grid">${cards.join('')}</div>` : panel('Budgets',empty('Create an overall spending limit or give one category its own budget.'))}`;
 }
@@ -494,8 +505,8 @@ function insightsPage() {
   const changeRows = ['income','expense','net'].map(key => `<div class="summary-row"><span>${{income:'Income',expense:'Expenses',net:'Net cash flow'}[key]}</span><span class="sign">${e(signed(current[key]-previous[key]))}</span></div>`).join('');
   const categoryKeys = [...new Set([...Object.keys(current.categories),...Object.keys(previous.categories)])];
   const shifts = categoryKeys.map(key => [key,(current.categories[key] || 0) - (previous.categories[key] || 0)]).filter(([,change]) => change !== 0).sort((a,b) => Math.abs(b[1]) - Math.abs(a[1]));
-  const shiftRows = shifts.length ? shifts.slice(0,5).map(([key,change]) => `<button type="button" class="item-row" data-action="drill" data-kind="category" ${attrId(key)}>${rowIcon(cat(key)?.icon)}<span><strong>${e(cat(key)?.name)}</strong></span><span class="sign">${e(signed(change))}</span></button>`).join('') : empty('No category changes for these periods.');
-  const sources = Object.entries(current.sources).sort((a,b) => b[1] - a[1]).map(([key,amount]) => `<button class="item-row" data-action="drill" data-kind="category" ${attrId(key)}>${rowIcon(cat(key)?.icon)}<span><strong>${e(cat(key)?.name)}</strong></span>${amt(amount)}</button>`).join('');
+  const shiftRows = shifts.length ? shifts.slice(0,5).map(([key,change]) => `<button type="button" class="item-row" data-action="drill" data-kind="spending" ${attrId(key)}>${rowIcon(cat(key)?.icon)}<span><strong>${e(cat(key)?.name)}</strong></span><span class="sign">${e(signed(change))}</span></button>`).join('') : empty('No category changes for these periods.');
+  const sources = Object.entries(current.sources).sort((a,b) => b[1] - a[1]).map(([key,amount]) => `<button class="item-row" data-action="drill" data-kind="income" ${attrId(key)}>${rowIcon(cat(key)?.icon)}<span><strong>${e(cat(key)?.name)}</strong></span>${amt(amount)}</button>`).join('');
   const trend = Array.from({length:6},(_,index) => moveMonth(period,index-5)).map(key => [key,summarize(ledger,periodEntries(key))]);
   const max = Math.max(1,...trend.flatMap(([,totals]) => [totals.income,Math.abs(totals.expense)]));
   const bars = trend.map(([key,totals]) => `<div class="trend-month"><div class="trend-bars" aria-hidden="true"><i style="height:${ledger.settings.hide ? 0 : 100 * totals.income / max}%"></i><i style="height:${ledger.settings.hide ? 0 : 100 * Math.abs(totals.expense) / max}%"></i></div>${button(monthText(key,false).split(' ')[0],'set-period','link-btn','',`data-date="${key}" aria-label="${e(`${monthText(key)}, income ${money(totals.income)}, expenses ${money(totals.expense)}`)}"`)}</div>`).join('');
@@ -581,7 +592,7 @@ function showEntry(configuration = {}) {
   drawEntry();
 }
 function splitRow(part = {}) {
-  return `<div class="split-part">${select('partCategory',categoryOptions('expense',part.category),part.category,'aria-label="Split category" required')}
+  return `<div class="split-part">${categoryPicker('partCategory',part.category,{attrs:'aria-label="Split category" required'})}
     ${textInput('partAmount',formAmount(part.amount),'aria-label="Split amount" inputmode="decimal" placeholder="0.00" maxlength="16" required')}
     ${iconButton('Remove split row','remove-split-row','close')}</div>`;
 }
@@ -611,7 +622,7 @@ function drawEntry(keepFocus = false) {
   const sourceAccount = values.account || accounts[0]?.[0];
   const categoryField = type === 'transfer' ? label('To account',select('to',accounts.filter(([id]) => id !== sourceAccount),values.to,'required'))
     : type === 'refund' ? `<div class="field"><span>Original expense</span><strong>${e(refundOriginal?.name)}</strong></div>`
-    : partList ? '' : label('Category',select('category',categoryOptions(type,category),category,'required'));
+    : partList ? '' : label('Category',categoryPicker('category',category,{first:type,attrs:'aria-label="Category" required'}));
   const categoryExtras = type !== 'expense' && type !== 'income' ? '' : `
     ${!partList && recentCategories.length ? `<div class="inline-actions"><span class="small muted">Recent</span>${recentCategories.map(id => idButton(cat(id).name,'quick-category',id,'ghost')).join('')}</div>` : ''}
     ${type === 'expense' ? (partList ? `<div><p class="small muted">Split across categories</p><div id="split-rows">${partList.map(splitRow).join('')}</div><div class="inline-actions">${button('Add category row','add-split-row','secondary','plus')}${button('Use one category','toggle-split','ghost')}</div></div>` : button('Split expense','toggle-split','ghost')) : ''}`;
@@ -735,7 +746,7 @@ function editBill(id, partial = {}) {
     ${label('Name',textInput('name',details.name || '','required maxlength="100"'))}
     <div class="form-grid">${label('Type',select('kind',[['bill','Bill'],['subscription','Subscription'],['paycheck','Paycheck']],kind))}${label('Repeats',select('interval',Object.entries(intervals),details.interval || 'monthly'))}</div>
     <div class="form-grid">${label('Expected amount',amountInput('amount',details.amount))}${label('First due date',dateInput('start',details.start || today()))}</div>
-    <div class="form-grid">${label('Account',select('account',accountOptions(),details.account,'required'))}${label('Category',select('category',categoryOptions(kind === 'paycheck' ? 'income' : 'expense',details.category),details.category,'required'))}</div>`,data => {
+    <div class="form-grid">${label('Account',select('account',accountOptions(),details.account,'required'))}${label('Category',categoryPicker('category',details.category,{first:kind === 'paycheck' ? 'income' : 'expense',attrs:'aria-label="Category" required'}))}</div>`,data => {
     const bill = {id:existing?.id || uid(),name:named(data.get('name')),kind:data.get('kind'),interval:data.get('interval'),amount:positiveAmount(data.get('amount')),start:data.get('start'),account:data.get('account'),category:data.get('category')};
     update(next => put(next.bills,bill),'Schedule saved.');
     dialog.close();
@@ -745,10 +756,10 @@ function editBill(id, partial = {}) {
 function editBudget(id) {
   const existing = ledger.budgets.find(b => b.id === id);
   const used = ledger.budgets.filter(b => b.id !== id).map(b => b.category);
-  const options = [...(used.includes('') ? [] : [['','Overall spending']]),...categoryOptions('expense',existing?.category,used)];
-  showDialog(existing ? 'Edit budget' : 'Add budget',`${label('Budget for',select('category',options,existing?.category))}${label('Limit per period',amountInput('amount',existing?.amount))}`,data => {
-    if (!options.length) throw new Error('Every available category already has a budget.');
-    const budget = {id:existing?.id || uid(),category:data.get('category'),amount:positiveAmount(data.get('amount'))};
+  showDialog(existing ? 'Edit budget' : 'Add budget',`${label('Budget for',categoryPicker('category',existing?.category,{overall:!used.includes(''),used,attrs:'aria-label="Budget for"'}))}${label('Limit per period',amountInput('amount',existing?.amount))}`,data => {
+    const category = data.get('category');
+    if (category === null) throw new Error('Every available category already has a budget.');
+    const budget = {id:existing?.id || uid(),category,amount:positiveAmount(data.get('amount'))};
     update(next => put(next.budgets,budget),'Budget saved.');
     dialog.close();
   },{actions:editTools(existing,'budget')});
@@ -855,7 +866,7 @@ function restore() {
     confirmAction('Replace personal ledger?',`This backup contains ${counts}. Restore it on this device?`,() => {
       const previousMode = mode;
       mode = 'personal';
-      try { save(parsed,'Backup restored.',true); }
+      try { save(addStarterCategories(parsed),'Backup restored.',true); }
       catch (error) { mode = previousMode; throw error; }
       period = cycleKey(today(),ledger.settings.startDay);
       filters = defaultFilters();
@@ -898,10 +909,7 @@ function postBill(id, due) {
 function drill(kind,id) {
   filters = defaultFilters();
   if (['spending','income','cashflow'].includes(kind)) { filters.range = 'period'; filters.type = kind; }
-  if (kind === 'category') {
-    filters.category = id;
-    filters.range = 'period';
-  }
+  if ((kind === 'spending' || kind === 'income') && id) filters.category = id;
   if (kind === 'account' || kind === 'project') filters[kind] = id;
   go('activity');
 }
@@ -1097,10 +1105,6 @@ document.addEventListener('change', event => {
     entryContext.draft = {...captureDraft(),entryCurrency:target.value,rate:undefined};
     drawEntry(true);
     dialog.querySelector('[name="entryCurrency"]')?.focus({preventScroll:true});
-  }
-  if (target.name === 'kind' && dialog.querySelector('[name="interval"]')) {
-    const picker = dialog.querySelector('[name="category"]');
-    picker.innerHTML = categoryOptions(target.value === 'paycheck' ? 'income' : 'expense',picker.value).map(([key,name]) => option(key,name,picker.value)).join('');
   }
   if (target.name === 'account' && dialog.querySelector('[name="to"]')) {
     const picker = dialog.querySelector('[name="to"]');

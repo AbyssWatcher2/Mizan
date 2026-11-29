@@ -1,4 +1,4 @@
-const version = 'mizan-shell-v5';
+const version = 'mizan-shell-v6';
 const shell = ['./', './index.html', './app.js', './model.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './fonts/source-sans-3.woff2', './fonts/source-sans-3-latin-ext.woff2'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(version).then(cache => cache.addAll(shell.map(path => new Request(new URL(path,self.registration.scope),{cache:'reload'})))).then(() => self.skipWaiting()));

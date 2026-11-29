@@ -40,6 +40,8 @@ test('the app renders navigation and posts entries into persistent local storage
     assert.doesNotMatch(root.innerHTML,/Sunday market/);
     click('new-entry');
     assert.match(dialog.innerHTML,/Save entry/);
+    assert.match(dialog.innerHTML,/Health &amp; pharmacy/);
+    assert.match(dialog.innerHTML,/Rental income/);
     await submit({amount:'15.20',date:'2026-11-23',account:'cash',category:'food',name:'Lunch',note:'',favorite:'on'});
     assert.equal(dialog.open,false);
     const saved = JSON.parse(storage.get('mizan-ledger-v1'));
@@ -72,6 +74,12 @@ test('the app renders navigation and posts entries into persistent local storage
     for (const view of ['accounts','plan','insights','settings']) {
       click('go',{view});
       assert.match(root.innerHTML,new RegExp('<h1>' + view[0].toUpperCase() + view.slice(1) + '</h1>'));
+    }
+    for (const action of ['edit-bill','edit-budget']) {
+      click(action);
+      assert.match(dialog.innerHTML,/Health &amp; pharmacy/);
+      assert.match(dialog.innerHTML,/Rental income/);
+      click('close');
     }
     for (const plan of ['budgets','goals','projects','bills']) {
       click('open-plan',{plan});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyLedger, demoLedger, validLedger, minor, accountBalance, cycleKey, inCycle, summarize, occurrenceDate, billOccurrences } from '../dist/model.js';
+import { emptyLedger, demoLedger, validLedger, minor, accountBalance, cycleKey, inCycle, summarize, occurrenceDate, billOccurrences, addStarterCategories } from '../dist/model.js';
 
 function ledgerWithAccounts() {
   const ledger = emptyLedger();
@@ -65,4 +65,36 @@ test('backup validation keeps references intact and accepts a fresh or sample le
   restored.transactions[0].account = 'missing';
   assert.equal(validLedger(restored),false);
   assert.equal(validLedger({version:1}),false);
+});
+
+test('older ledgers gain the starter categories and keep archived and custom categories', () => {
+  const ledger = emptyLedger();
+  delete ledger.categoryCatalog;
+  ledger.categories = [
+    {id:'custom-health',name:' Health & Pharmacy ',icon:'grid',type:'expense',color:1,archived:true},
+    {id:'bonus',name:'Extra pay',icon:'wallet',type:'income',color:0,archived:false},
+    ...ledger.categories.filter(category => ['home','travel'].includes(category.id)),
+  ];
+  ledger.transactions.push(entry('hotel',{account:'cash'}));
+  assert.equal(validLedger(ledger),true);
+  const updated = addStarterCategories(ledger);
+  assert.equal(validLedger(updated),true);
+  assert.deepEqual(updated.transactions,ledger.transactions);
+  assert.deepEqual(updated.categories.slice(0,ledger.categories.length),ledger.categories);
+  assert.equal(updated.categories.some(category => category.id === 'health'),false);
+  assert.equal(updated.categories.filter(category => category.id === 'bonus').length,1);
+  assert.ok(updated.categories.some(category => category.id === 'education'));
+  assert.equal(addStarterCategories(updated),updated);
+});
+
+test('entry type controls reports when income and expenses share a category', () => {
+  const ledger = emptyLedger();
+  ledger.transactions.push(entry('business-payment',{account:'cash',category:'business-income'}));
+  ledger.transactions.push(entry('business-earnings',{account:'cash',category:'business-income',type:'income',amount:15000}));
+  ledger.bills.push({id:'business-bill',name:'Business bill',kind:'bill',amount:1000,start:'2026-11-23',interval:'monthly',category:'business-income',account:'cash'});
+  ledger.budgets.push({id:'business-limit',category:'business-income',amount:20000});
+  assert.equal(validLedger(ledger),true);
+  const totals = summarize(ledger,ledger.transactions);
+  assert.equal(totals.categories['business-income'],10000);
+  assert.equal(totals.sources['business-income'],15000);
 });

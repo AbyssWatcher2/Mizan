@@ -47,20 +47,57 @@ export function hasLedgerAmounts(ledger) {
     || ledger.accounts.some(account => account.opening !== 0) || ledger.projects.some(project => project.budget !== 0);
 }
 
+const originalCategories = [
+  ['home', 'Housing', 'house'], ['groceries', 'Groceries', 'basket'], ['food', 'Food & drink', 'coffee'],
+  ['transport', 'Transport', 'train'], ['shopping', 'Shopping', 'bag'], ['bills', 'Bills & utilities', 'bolt'],
+  ['leisure', 'Leisure', 'ticket'], ['travel', 'Travel', 'plane'], ['other', 'Other', 'grid'],
+  ['salary', 'Salary', 'wallet', 'income'], ['freelance', 'Freelance', 'briefcase', 'income'],
+  ['other-income', 'Other income', 'grid', 'income'],
+];
+const addedCategories = [
+  ['health', 'Health & pharmacy', 'plus'],
+  ['personal-care', 'Personal care', 'bag'],
+  ['household', 'Household supplies', 'house'],
+  ['fuel-car', 'Fuel & car', 'train'],
+  ['phone-internet', 'Phone & internet', 'bolt'],
+  ['subscriptions', 'Subscriptions', 'clock'],
+  ['education', 'Education', 'briefcase'],
+  ['work-expenses', 'Work expenses', 'briefcase'],
+  ['family', 'Family & childcare', 'house'],
+  ['pets', 'Pets', 'grid'],
+  ['insurance', 'Insurance', 'lock'],
+  ['gifts', 'Gifts', 'bag'],
+  ['donations', 'Donations', 'wallet'],
+  ['taxes-fees', 'Taxes & fees', 'card'],
+  ['bonus', 'Bonus', 'wallet', 'income'],
+  ['business-income', 'Business income', 'briefcase', 'income'],
+  ['rental-income', 'Rental income', 'house', 'income'],
+  ['investment-income', 'Interest & dividends', 'insights', 'income'],
+  ['pension-benefits', 'Pension & benefits', 'wallet', 'income'],
+  ['gifts-received', 'Gifts received', 'bag', 'income'],
+];
+const starterCategory = ([id, name, icon, type = 'expense'], index) => ({
+  id, name, icon, type, color: index % palette.length, archived: false,
+});
+const categoryNameKey = ({type, name}) => `${type}:${name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()}`;
+
+export function addStarterCategories(ledger) {
+  if (ledger.categoryCatalog === 1) return ledger;
+  const ids = new Set(ledger.categories.map(category => category.id));
+  const names = new Set(ledger.categories.map(categoryNameKey));
+  const additions = addedCategories.map((row,index) => starterCategory(row,index + originalCategories.length))
+    .filter(category => !ids.has(category.id) && !names.has(categoryNameKey(category)));
+  return {...ledger, categoryCatalog:1, categories:[...ledger.categories,...additions]};
+}
+
 export function emptyLedger() {
-  return {
+  return addStarterCategories({
     version: 1,
     settings: { currency: 'EGP', dateStyle: 'short', theme: 'system', startDay: 1, hide: false },
     accounts: [{ id: 'cash', name: 'Cash', type: 'cash', opening: 0 }],
-    categories: [
-      ['home', 'Housing', 'house'], ['groceries', 'Groceries', 'basket'], ['food', 'Food & drink', 'coffee'],
-      ['transport', 'Transport', 'train'], ['shopping', 'Shopping', 'bag'], ['bills', 'Bills & utilities', 'bolt'],
-      ['leisure', 'Leisure', 'ticket'], ['travel', 'Travel', 'plane'], ['other', 'Other', 'grid'],
-      ['salary', 'Salary', 'wallet', 'income'], ['freelance', 'Freelance', 'briefcase', 'income'],
-      ['other-income', 'Other income', 'grid', 'income'],
-    ].map(([id, name, icon, type], index) => ({ id, name, icon, type: type || 'expense', color: index % palette.length, archived: false })),
+    categories: originalCategories.map(starterCategory),
     transactions: [], bills: [], budgets: [], goals: [], projects: [], favorites: [], notes: {},
-  };
+  });
 }
 
 export function demoLedger() {
@@ -189,7 +226,7 @@ const dateValid = value => typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/
 const itemsValid = (items, predicate) => Array.isArray(items) && new Set(items.map(item => item?.id)).size === items.length && items.every(item => item && idString(item.id) && predicate(item));
 
 export function validLedger(data) {
-  if (!data || data.version !== 1) return false;
+  if (!data || data.version !== 1 || (data.categoryCatalog !== undefined && data.categoryCatalog !== 1)) return false;
   const { settings, accounts, categories, transactions, bills, budgets, goals, projects, notes, favorites } = data;
   if (!settings || !currencies.includes(settings.currency) || !['short','long','iso'].includes(settings.dateStyle)
     || !['system','light','dark'].includes(settings.theme) || typeof settings.hide !== 'boolean'
@@ -197,7 +234,7 @@ export function validLedger(data) {
   if (!itemsValid(accounts, a => nameString(a.name) && Object.hasOwn(accountTypes, a.type) && amountValid(a.opening)) || !accounts.length) return false;
   if (!itemsValid(categories, c => nameString(c.name) && idString(c.icon) && ['expense','income'].includes(c.type) && typeof c.archived === 'boolean' && Number.isInteger(c.color) && c.color >= 0 && c.color < palette.length)) return false;
   const accountExists = id => accounts.some(a => a.id === id);
-  const categoryExists = (id, type) => categories.some(c => c.id === id && c.type === type);
+  const categoryExists = id => categories.some(c => c.id === id);
   if (!itemsValid(projects, p => nameString(p.name) && amountValid(p.budget) && p.budget >= 0 && optionalText(p.note))) return false;
   const validForeign = entry => {
     const foreign = entry.foreign;
@@ -220,9 +257,9 @@ export function validLedger(data) {
     && (t.billId === undefined || (idString(t.billId) && dateValid(t.due)))
     && (t.type === 'transfer' ? accountExists(t.to) && t.to !== t.account
       : t.type === 'refund' ? idString(t.original)
-      : ['income','expense'].includes(t.type) && categoryExists(t.category,t.type)
+      : ['income','expense'].includes(t.type) && categoryExists(t.category)
         && (t.parts === undefined || (t.type === 'expense' && Array.isArray(t.parts) && t.parts.length >= 2 &&
-          t.parts.every(p => p && positive(p.amount) && categoryExists(p.category,'expense')) &&
+          t.parts.every(p => p && positive(p.amount) && categoryExists(p.category)) &&
           t.parts.reduce((sum,p) => sum+p.amount,0) === t.amount)));
   if (!itemsValid(transactions, t => validDraft(t) && validForeign(t)) || !itemsValid(favorites, t => validDraft(t) && validForeign(t) && ['expense','income','transfer'].includes(t.type))) return false;
   const postings = transactions.filter(t => t.billId).map(t => JSON.stringify([t.billId,t.due]));
@@ -241,8 +278,8 @@ export function validLedger(data) {
     nativeRefundTotals.set(refund.original, nativeSum);
   }
   return itemsValid(bills, b => nameString(b.name) && ['bill','subscription','paycheck'].includes(b.kind) && positive(b.amount)
-    && dateValid(b.start) && Object.hasOwn(intervals,b.interval) && accountExists(b.account) && categoryExists(b.category,b.kind === 'paycheck' ? 'income' : 'expense'))
-    && itemsValid(budgets, b => (b.category === '' || categoryExists(b.category,'expense')) && positive(b.amount))
+    && dateValid(b.start) && Object.hasOwn(intervals,b.interval) && accountExists(b.account) && categoryExists(b.category))
+    && itemsValid(budgets, b => (b.category === '' || categoryExists(b.category)) && positive(b.amount))
     && new Set(budgets.map(b => b.category)).size === budgets.length
     && itemsValid(goals, g => nameString(g.name) && positive(g.target) && (g.date === '' || dateValid(g.date))
       && itemsValid(g.contributions,c => amountValid(c.amount) && c.amount !== 0 && dateValid(c.date)))

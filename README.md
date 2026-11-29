@@ -19,6 +19,8 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 - **Plan.** Track bills, subscriptions, and expected paychecks. Confirm when money moves. Set budgets and savings goals, and tag entries to trips or projects.
 - **Insights.** Compare periods, see spending by category and income by source, and keep a monthly review note.
 
+Use any active category in an income or expense entry, a recurring item, or a budget. Manage the list in **Settings → Categories**.
+
 ## Mobile and budgeting
 
 <p>
