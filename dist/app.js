@@ -170,6 +170,7 @@ const serviceWorker = globalThis.navigator?.serviceWorker;
 let registrationReady;
 let updatePending = false;
 let updateReady = false;
+let updateReloadTimer;
 let updateStatus = serviceWorker ? '' : 'Update checks are unavailable in this browser.';
 
 function showUpdateStatus(message) {
@@ -184,9 +185,20 @@ function showUpdateStatus(message) {
   if (notice) notice.hidden = !updateReady;
 }
 
+function reloadWhenReady() {
+  if (!updateReady) return;
+  clearTimeout(updateReloadTimer);
+  updateReloadTimer = setTimeout(() => {
+    if (document.visibilityState === 'hidden' || dialog.open) return;
+    if (document.querySelector('[data-update-dirty]')) return;
+    location.reload();
+  }, 250);
+}
+
 function markUpdateReady() {
   updateReady = true;
-  showUpdateStatus('An update is ready. Reload when you finish any edits.');
+  showUpdateStatus('Mizan will update automatically when you finish editing.');
+  reloadWhenReady();
 }
 
 function waitForActivation(worker) {
@@ -203,13 +215,14 @@ function waitForActivation(worker) {
 }
 
 async function checkForUpdate(manual = false) {
-  if (!serviceWorker || updateReady || updatePending) return;
+  if (updateReady) { reloadWhenReady(); return; }
+  if (!serviceWorker || updatePending) return;
   if (navigator.onLine === false) {
     if (manual) showUpdateStatus('You’re offline. Connect to the internet to check for updates.');
     return;
   }
   updatePending = true;
-  if (manual) showUpdateStatus('Checking for updates…');
+  showUpdateStatus(manual ? 'Checking for updates…' : updateStatus);
   try {
     const registration = await registrationReady;
     if (!registration) throw new Error('Offline setup failed.');
@@ -242,9 +255,14 @@ function startUpdateChecks() {
     if (document.visibilityState === 'visible') void checkForUpdate();
   });
   window.addEventListener('online', () => { void checkForUpdate(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void checkForUpdate();
+  });
+  void checkForUpdate();
 }
 
 function render() {
+  reloadWhenReady();
   document.documentElement.dataset.theme = ledger.settings.theme;
   document.title = `Mizan — ${titles[view]}`;
   const screens = {home:homePage,activity:activityPage,accounts:accountsPage,plan:planPage,insights:insightsPage,settings:settingsPage};
@@ -889,7 +907,7 @@ function drill(kind,id) {
 }
 const actions = {
   'check-update': () => { void checkForUpdate(true); },
-  'reload-update': () => location.reload(),
+  'reload-update': reloadWhenReady,
   go: target => go(target.dataset.view),
   period: target => { period = moveMonth(period,Number(target.dataset.step)); render(); },
   'set-period': target => { period = target.dataset.date; render(); },
@@ -1055,12 +1073,19 @@ document.addEventListener('submit', async event => {
     else notify(error.message);
   }
 });
+function markUnfinishedEdit(event) {
+  const form = event.target.form;
+  if (form?.id === 'preferences' || form?.id === 'review-form') form.dataset.updateDirty = '';
+}
+
 document.addEventListener('input', event => {
+  markUnfinishedEdit(event);
   if (event.target.form?.id !== 'filters') return;
   filters[event.target.name] = event.target.value;
   document.querySelector('#activity-results').innerHTML = activityResults();
 });
 document.addEventListener('change', event => {
+  markUnfinishedEdit(event);
   const target = event.target;
   if (target.id === 'activity-range') {
     filters.range = target.value;
@@ -1093,7 +1118,9 @@ document.addEventListener('keydown', event => {
   document.querySelector(`#tab-${plan}`)?.focus();
 });
 dialog.addEventListener('close', () => {
-  if (!dialog.open) modalSubmit = undefined;
+  if (dialog.open) return;
+  modalSubmit = undefined;
+  reloadWhenReady();
 });
 render();
 startUpdateChecks();

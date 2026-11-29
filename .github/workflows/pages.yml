@@ -27,8 +27,12 @@ jobs:
           node-version: '24'
       - run: npm run build
       - run: npm test
-      - name: Version the offline cache
-        run: sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
+      - name: Version the app files and offline cache
+        run: |
+          sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
+          for file in app.js model.js style.css; do
+            sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js
+          done
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
