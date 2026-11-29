@@ -166,6 +166,84 @@ function panel(title, content, action = '', sub = '') {
   return `<section class="panel"><div class="panel-head"><div><h2>${e(title)}</h2>${sub ? `<p>${e(sub)}</p>` : ''}</div>${action}</div>${content}</section>`;
 }
 
+const serviceWorker = globalThis.navigator?.serviceWorker;
+let registrationReady;
+let updatePending = false;
+let updateReady = false;
+let updateStatus = serviceWorker ? '' : 'Update checks are unavailable in this browser.';
+
+function showUpdateStatus(message) {
+  updateStatus = message;
+  const status = document.querySelector('#update-status');
+  const check = document.querySelector('[data-action="check-update"]');
+  const reload = document.querySelector('#settings-update-reload');
+  const notice = document.querySelector('#update-notice');
+  if (status) status.textContent = message;
+  if (check) check.disabled = !serviceWorker || updatePending || updateReady;
+  if (reload) reload.hidden = !updateReady;
+  if (notice) notice.hidden = !updateReady;
+}
+
+function markUpdateReady() {
+  updateReady = true;
+  showUpdateStatus('An update is ready. Reload when you finish any edits.');
+}
+
+function waitForActivation(worker) {
+  return new Promise((resolve,reject) => {
+    function inspect() {
+      if (worker.state !== 'activated' && worker.state !== 'redundant') return;
+      worker.removeEventListener('statechange',inspect);
+      if (worker.state === 'activated') resolve();
+      else reject(new Error('The app update did not install.'));
+    }
+    worker.addEventListener('statechange',inspect);
+    inspect();
+  });
+}
+
+async function checkForUpdate(manual = false) {
+  if (!serviceWorker || updateReady || updatePending) return;
+  if (navigator.onLine === false) {
+    if (manual) showUpdateStatus('You’re offline. Connect to the internet to check for updates.');
+    return;
+  }
+  updatePending = true;
+  if (manual) showUpdateStatus('Checking for updates…');
+  try {
+    const registration = await registrationReady;
+    if (!registration) throw new Error('Offline setup failed.');
+    const previous = registration.active;
+    await registration.update();
+    if (registration.installing) await waitForActivation(registration.installing);
+    if (previous && registration.active && previous !== registration.active) markUpdateReady();
+    if (manual && !updateReady) showUpdateStatus('Mizan is up to date.');
+  } catch {
+    if (manual && !updateReady) showUpdateStatus('Couldn’t check for updates. Try again when you’re online.');
+  } finally {
+    updatePending = false;
+    showUpdateStatus(updateStatus);
+  }
+}
+
+function startUpdateChecks() {
+  if (!serviceWorker) return;
+  let controller = serviceWorker.controller;
+  serviceWorker.addEventListener('controllerchange', () => {
+    const current = serviceWorker.controller;
+    if (controller && current && controller !== current) markUpdateReady();
+    controller = current;
+  });
+  registrationReady = serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(error => {
+    console.warn('Mizan offline setup failed.',error);
+    return null;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void checkForUpdate();
+  });
+  window.addEventListener('online', () => { void checkForUpdate(); });
+}
+
 function render() {
   document.documentElement.dataset.theme = ledger.settings.theme;
   document.title = `Mizan — ${titles[view]}`;
@@ -424,9 +502,13 @@ function settingsPage() {
   const favorites = ledger.favorites.map(item => `<div class="summary-row"><span>${e(item.name)} · ${amt(item.amount)}</span><div class="inline-actions">${idButton('Use','favorite-entry',item.id,'secondary')}${idButton('Remove','remove-favorite',item.id,'ghost')}</div></div>`).join('');
   const data = `<div class="page-stack"><p class="small muted">A full backup includes all ledger data and settings. Save a copy before clearing site data or changing phones.</p><div class="inline-actions">
     ${button('Download backup','backup','secondary','download')}${button('Restore backup','restore','secondary')}${button('Export CSV','csv','secondary','download')}</div></div>`;
+  const updates = `<div class="inline-actions">
+    ${button('Check for updates','check-update','secondary','',!serviceWorker || updatePending || updateReady ? 'disabled' : '')}
+    ${button('Reload to update','reload-update','primary','',`id="settings-update-reload" ${updateReady ? '' : 'hidden'}`)}
+    </div><p id="update-status" class="small muted update-status" role="status">${e(updateStatus)}</p>`;
   const install = `<p class="small muted">On iPhone, open Mizan in Safari and choose <strong>Share → Add to Home Screen</strong>. On Android, open it in Chrome and choose <strong>Install app</strong> or <strong>Add to Home screen</strong> from the menu.</p>`;
   return heading('Settings') + `<div class="page-stack"><div class="split-grid">
-    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}</div>
+    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('App updates',updates)}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}</div>
     ${panel('Categories',rows,button('Add category','edit-category','secondary','plus'),'Rename, reorder, or archive categories.')}</div></div>`;
 }
 
@@ -806,6 +888,8 @@ function drill(kind,id) {
   go('activity');
 }
 const actions = {
+  'check-update': () => { void checkForUpdate(true); },
+  'reload-update': () => location.reload(),
   go: target => go(target.dataset.view),
   period: target => { period = moveMonth(period,Number(target.dataset.step)); render(); },
   'set-period': target => { period = target.dataset.date; render(); },
@@ -1012,6 +1096,4 @@ dialog.addEventListener('close', () => {
   if (!dialog.open) modalSubmit = undefined;
 });
 render();
-if (globalThis.navigator && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Mizan offline setup failed.',error));
-}
+startUpdateChecks();

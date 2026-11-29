@@ -27,6 +27,8 @@ jobs:
           node-version: '24'
       - run: npm run build
       - run: npm test
+      - name: Version the offline cache
+        run: sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist

@@ -42,7 +42,7 @@ Open [http://localhost:4173](http://localhost:4173).
 
 ## Home-screen installation and offline use
 
-Open the live app online once so it can prepare for offline use.
+Open the live app online once so it can prepare for offline use. When you return to Mizan, it checks for updates while online. You can also use **Settings → App updates → Check for updates**. When an update is ready, finish your edits and choose **Reload to update**.
 
 - **iPhone (Safari)** — Tap **Share → Add to Home Screen**.
 - **Android (Chrome)** — From the menu, choose **Install app** or **Add to Home screen**.
@@ -61,7 +61,7 @@ Your personal ledger is stored in the current browser on the current device. Miz
 
 ## Development
 
-Mizan is plain HTML, CSS, and JavaScript. It uses [Source Sans 3](dist/fonts/source-sans-3-OFL.txt), bundled with the app so the same typography is available offline. The Pages workflow checks the app and deploys `dist/` when app files change on `main`. It requires **GitHub Actions** as the source under **Settings → Pages → Build and deployment**. Increment the service worker cache version in `dist/sw.js` when app files change so installed copies can pick up the update.
+Mizan is plain HTML, CSS, and JavaScript. It uses [Source Sans 3](dist/fonts/source-sans-3-OFL.txt), bundled with the app so the same typography is available offline. The Pages workflow checks the app and deploys `dist/` when app files change on `main`. It requires **GitHub Actions** as the source under **Settings → Pages → Build and deployment**. Each deployment uses the commit SHA to version its offline cache.
 
 Use Node.js to run the checks.
 
