@@ -15,7 +15,7 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 ## What you can track
 
 - **Activity.** Log income, expenses, and transfers. Search the ledger, split purchases across categories, link refunds, and save favorite entries.
-- **Accounts.** Track cash, checking, savings, and credit cards. Transfers and credit card payments move balances without adding expenses.
+- **Accounts.** Start with Cash and Credit card, or add accounts from the Accounts screen. Transfers and credit card payments move balances without adding expenses.
 - **Plan.** Track bills, subscriptions, and expected paychecks. Confirm when money moves. Set budgets and savings goals, and tag entries to trips or projects.
 - **Insights.** Compare periods, see spending by category and income by source, and keep a monthly review note.
 
@@ -59,7 +59,7 @@ Your personal ledger is stored in the current browser on the current device. Miz
 
 ## How amounts are counted
 
-- A credit card purchase increases the amount owed. A transfer to the card records the payment.
+- Choose **Credit card** in the Account field when recording a card purchase. It increases the amount owed. To record a payment, open **Accounts → Credit card → Pay card** and choose the account the money came from.
 - Refunds reduce spending in the period when they’re received. Refunds on split purchases apply to the original categories in entry order.
 - Recurring items appear as upcoming or overdue until you confirm them. Confirming records one transaction.
 - Savings contributions track earmarked money. Record an account transfer separately when moving it.

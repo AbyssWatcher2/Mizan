@@ -90,8 +90,20 @@ export function addStarterCategories(ledger) {
   return {...ledger, categoryCatalog:1, categories:[...ledger.categories,...additions]};
 }
 
+export function upgradeLedger(ledger) {
+  const updated = addStarterCategories(ledger);
+  if (updated.accountCatalog === 1) return updated;
+  const accounts = updated.accounts;
+  const starterCashOnly = accounts.length === 1 && accounts[0].id === 'cash' && accounts[0].type === 'cash';
+  return {
+    ...updated,
+    accountCatalog: 1,
+    accounts: starterCashOnly ? [...accounts, {id:'card', name:'Credit card', type:'card', opening:0}] : accounts,
+  };
+}
+
 export function emptyLedger() {
-  return addStarterCategories({
+  return upgradeLedger({
     version: 1,
     settings: { currency: 'EGP', dateStyle: 'short', theme: 'system', startDay: 1, hide: false },
     accounts: [{ id: 'cash', name: 'Cash', type: 'cash', opening: 0 }],
@@ -226,7 +238,9 @@ const dateValid = value => typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/
 const itemsValid = (items, predicate) => Array.isArray(items) && new Set(items.map(item => item?.id)).size === items.length && items.every(item => item && idString(item.id) && predicate(item));
 
 export function validLedger(data) {
-  if (!data || data.version !== 1 || (data.categoryCatalog !== undefined && data.categoryCatalog !== 1)) return false;
+  if (!data || data.version !== 1
+    || (data.categoryCatalog !== undefined && data.categoryCatalog !== 1)
+    || (data.accountCatalog !== undefined && data.accountCatalog !== 1)) return false;
   const { settings, accounts, categories, transactions, bills, budgets, goals, projects, notes, favorites } = data;
   if (!settings || !currencies.includes(settings.currency) || !['short','long','iso'].includes(settings.dateStyle)
     || !['system','light','dark'].includes(settings.theme) || typeof settings.hide !== 'boolean'

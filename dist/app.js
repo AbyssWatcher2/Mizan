@@ -1,4 +1,4 @@
-import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, addStarterCategories } from './model.js';
+import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
 
 const glyphs = {
   brand:'M4 7h16M12 7v12M8 19h8M6 7l-3 7h6l-3-7m12 0-3 7h6l-3-7', home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6',
@@ -42,7 +42,7 @@ function loadPersonal() {
   if (raw === null) return emptyLedger();
   try {
     const parsed = JSON.parse(raw);
-    if (validLedger(parsed)) return addStarterCategories(parsed);
+    if (validLedger(parsed)) return upgradeLedger(parsed);
   } catch { /* Preserve unreadable data until the owner explicitly replaces it. */ }
   readError = true;
   return emptyLedger();
@@ -95,7 +95,7 @@ window.addEventListener('storage', event => {
   try {
     const updated = JSON.parse(event.newValue);
     if (validLedger(updated)) {
-      personal = addStarterCategories(updated);
+      personal = upgradeLedger(updated);
       if (mode === 'personal') {
         if (dialog.open) dialog.close();
         ledger = personal;
@@ -866,7 +866,7 @@ function restore() {
     confirmAction('Replace personal ledger?',`This backup contains ${counts}. Restore it on this device?`,() => {
       const previousMode = mode;
       mode = 'personal';
-      try { save(addStarterCategories(parsed),'Backup restored.',true); }
+      try { save(upgradeLedger(parsed),'Backup restored.',true); }
       catch (error) { mode = previousMode; throw error; }
       period = cycleKey(today(),ledger.settings.startDay);
       filters = defaultFilters();

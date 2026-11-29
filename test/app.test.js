@@ -40,6 +40,7 @@ test('the app renders navigation and posts entries into persistent local storage
     assert.doesNotMatch(root.innerHTML,/Sunday market/);
     click('new-entry');
     assert.match(dialog.innerHTML,/Save entry/);
+    assert.match(dialog.innerHTML,/<option value="card"[^>]*>Credit card<\/option>/);
     assert.match(dialog.innerHTML,/Health &amp; pharmacy/);
     assert.match(dialog.innerHTML,/Rental income/);
     await submit({amount:'15.20',date:'2026-11-23',account:'cash',category:'food',name:'Lunch',note:'',favorite:'on'});

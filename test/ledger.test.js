@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyLedger, demoLedger, validLedger, minor, accountBalance, cycleKey, inCycle, summarize, occurrenceDate, billOccurrences, addStarterCategories } from '../dist/model.js';
+import { emptyLedger, demoLedger, validLedger, minor, accountBalance, cycleKey, inCycle, summarize, occurrenceDate, billOccurrences, addStarterCategories, upgradeLedger } from '../dist/model.js';
 
 function ledgerWithAccounts() {
   const ledger = emptyLedger();
-  ledger.accounts.push({id:'card',name:'Credit card',type:'card',opening:0});
   ledger.accounts[0].opening = 250000;
   return ledger;
 }
@@ -97,4 +96,23 @@ test('entry type controls reports when income and expenses share a category', ()
   const totals = summarize(ledger,ledger.transactions);
   assert.equal(totals.categories['business-income'],10000);
   assert.equal(totals.sources['business-income'],15000);
+});
+
+test('the starter card is added once and preserves existing cash entries', () => {
+  const ledger = emptyLedger();
+  assert.deepEqual(ledger.accounts.map(account => account.type),['cash','card']);
+  const oldLedger = {...ledger,accounts:ledger.accounts.slice(0,1)};
+  delete oldLedger.accountCatalog;
+  oldLedger.accounts[0].opening = 250000;
+  oldLedger.transactions.push(entry('legacy-cash',{account:'cash'}));
+  const upgraded = upgradeLedger(oldLedger);
+  assert.equal(validLedger(upgraded),true);
+  assert.equal(accountBalance(upgraded,upgraded.accounts[0]),240000);
+  assert.equal(accountBalance(upgraded,upgraded.accounts[1]),0);
+  assert.equal(upgradeLedger(upgraded),upgraded);
+  const cardRemoved = {...upgraded,accounts:upgraded.accounts.slice(0,1)};
+  assert.equal(upgradeLedger(cardRemoved).accounts.length,1);
+  const customCard = {id:'custom-card',name:'My card',type:'card',opening:-1000};
+  const configured = {...oldLedger,accounts:[...oldLedger.accounts,customCard]};
+  assert.deepEqual(upgradeLedger(configured).accounts,configured.accounts);
 });
