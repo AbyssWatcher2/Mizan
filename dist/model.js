@@ -235,25 +235,28 @@ const optionalText = value => typeof value === 'string' && value.length <= 2000;
 const amountValid = value => Number.isSafeInteger(value) && Math.abs(value) <= 99999999999;
 const positive = value => amountValid(value) && value > 0;
 const dateValid = value => typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/.test(value) && Number.isFinite(+asDate(value)) && iso(asDate(value)) === value;
-const itemsValid = (items, predicate) => Array.isArray(items) && new Set(items.map(item => item?.id)).size === items.length && items.every(item => item && idString(item.id) && predicate(item));
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const itemsValid = (items, predicate) => Array.isArray(items) && new Set(items.map(item => item?.id)).size === items.length
+  && items.every(item => isRecord(item) && idString(item.id) && predicate(item));
 
 export function validLedger(data) {
-  if (!data || data.version !== 1
+  if (!isRecord(data) || data.version !== 1
     || (data.categoryCatalog !== undefined && data.categoryCatalog !== 1)
     || (data.accountCatalog !== undefined && data.accountCatalog !== 1)) return false;
   const { settings, accounts, categories, transactions, bills, budgets, goals, projects, notes, favorites } = data;
-  if (!settings || !currencies.includes(settings.currency) || !['short','long','iso'].includes(settings.dateStyle)
+  if (!isRecord(settings) || !currencies.includes(settings.currency) || !['short','long','iso'].includes(settings.dateStyle)
     || !['system','light','dark'].includes(settings.theme) || typeof settings.hide !== 'boolean'
     || !Number.isInteger(settings.startDay) || settings.startDay < 1 || settings.startDay > 28) return false;
-  if (!itemsValid(accounts, a => nameString(a.name) && Object.hasOwn(accountTypes, a.type) && amountValid(a.opening)) || !accounts.length) return false;
+  if (!itemsValid(accounts, a => nameString(a.name) && typeof a.type === 'string' && Object.hasOwn(accountTypes, a.type) && amountValid(a.opening)) || !accounts.length) return false;
   if (!itemsValid(categories, c => nameString(c.name) && idString(c.icon) && ['expense','income'].includes(c.type) && typeof c.archived === 'boolean' && Number.isInteger(c.color) && c.color >= 0 && c.color < palette.length)) return false;
-  const accountExists = id => accounts.some(a => a.id === id);
-  const categoryExists = id => categories.some(c => c.id === id);
+  const accountIds = new Set(accounts.map(account => account.id));
+  const categoryIds = new Set(categories.map(category => category.id));
   if (!itemsValid(projects, p => nameString(p.name) && amountValid(p.budget) && p.budget >= 0 && optionalText(p.note))) return false;
+  const projectIds = new Set(projects.map(project => project.id));
   const validForeign = entry => {
     const foreign = entry.foreign;
     if (foreign === undefined) return true;
-    if (!foreign || !entryCurrencyOptions(settings.currency).slice(1).includes(foreign.currency)
+    if (!isRecord(foreign) || !entryCurrencyOptions(settings.currency).slice(1).includes(foreign.currency)
       || !positive(foreign.amount) || typeof foreign.rate !== 'number' || !Number.isFinite(exchangeRate(foreign.rate.toFixed(8)))
       || foreign.rate !== Number(foreign.rate.toFixed(8))) return false;
     if (entry.type !== 'refund' && convertAmount(foreign.amount, foreign.rate) !== entry.amount) return false;
@@ -266,15 +269,17 @@ export function validLedger(data) {
       return entry.parts[index].amount === convertAmount(total,foreign.rate) - previous;
     }) && total === foreign.amount;
   };
-  const validDraft = t => nameString(t.name) && positive(t.amount) && accountExists(t.account) && dateValid(t.date)
-    && optionalText(t.note) && (t.project === '' || projects.some(p => p.id === t.project))
-    && (t.billId === undefined || (idString(t.billId) && dateValid(t.due)))
-    && (t.type === 'transfer' ? accountExists(t.to) && t.to !== t.account
-      : t.type === 'refund' ? idString(t.original)
-      : ['income','expense'].includes(t.type) && categoryExists(t.category)
-        && (t.parts === undefined || (t.type === 'expense' && Array.isArray(t.parts) && t.parts.length >= 2 &&
-          t.parts.every(p => p && positive(p.amount) && categoryExists(p.category)) &&
-          t.parts.reduce((sum,p) => sum+p.amount,0) === t.amount)));
+  const validDraft = t => nameString(t.name) && positive(t.amount) && accountIds.has(t.account) && dateValid(t.date)
+    && optionalText(t.note) && (t.project === '' || projectIds.has(t.project))
+    && (t.created === undefined || (Number.isSafeInteger(t.created) && t.created >= 0))
+    && (t.billId === undefined ? t.due === undefined : idString(t.billId) && dateValid(t.due))
+    && (t.type === 'transfer' ? accountIds.has(t.to) && t.to !== t.account : t.to === undefined)
+    && (t.type === 'refund' ? idString(t.original) : t.original === undefined)
+    && (t.type === 'expense' || t.type === 'income' ? categoryIds.has(t.category)
+      : ['transfer','refund'].includes(t.type) && (t.category === undefined || categoryIds.has(t.category)))
+    && (t.parts === undefined || (t.type === 'expense' && Array.isArray(t.parts) && t.parts.length >= 2
+      && t.parts.every(part => isRecord(part) && positive(part.amount) && categoryIds.has(part.category))
+      && t.parts.reduce((sum,part) => sum + part.amount,0) === t.amount));
   if (!itemsValid(transactions, t => validDraft(t) && validForeign(t)) || !itemsValid(favorites, t => validDraft(t) && validForeign(t) && ['expense','income','transfer'].includes(t.type))) return false;
   const postings = transactions.filter(t => t.billId).map(t => JSON.stringify([t.billId,t.due]));
   if (new Set(postings).size !== postings.length) return false;
@@ -292,11 +297,11 @@ export function validLedger(data) {
     nativeRefundTotals.set(refund.original, nativeSum);
   }
   return itemsValid(bills, b => nameString(b.name) && ['bill','subscription','paycheck'].includes(b.kind) && positive(b.amount)
-    && dateValid(b.start) && Object.hasOwn(intervals,b.interval) && accountExists(b.account) && categoryExists(b.category))
-    && itemsValid(budgets, b => (b.category === '' || categoryExists(b.category)) && positive(b.amount))
+    && dateValid(b.start) && typeof b.interval === 'string' && Object.hasOwn(intervals,b.interval) && accountIds.has(b.account) && categoryIds.has(b.category))
+    && itemsValid(budgets, b => (b.category === '' || categoryIds.has(b.category)) && positive(b.amount))
     && new Set(budgets.map(b => b.category)).size === budgets.length
     && itemsValid(goals, g => nameString(g.name) && positive(g.target) && (g.date === '' || dateValid(g.date))
       && itemsValid(g.contributions,c => amountValid(c.amount) && c.amount !== 0 && dateValid(c.date)))
-    && notes && typeof notes === 'object' && !Array.isArray(notes)
-    && Object.entries(notes).every(([key, note]) => /^\d{4}-\d{2}$/.test(key) && optionalText(note));
+    && isRecord(notes)
+    && Object.entries(notes).every(([key, note]) => /^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(key) && optionalText(note));
 }

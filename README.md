@@ -55,7 +55,7 @@ Open the live app online once so it can prepare for offline use. Mizan checks fo
 
 ## Data and backups
 
-Your personal ledger is stored in the current browser on the current device. Mizan runs without sign-in, bank connections, or external assets. Use **Settings → Data & backups** to export a CSV, download a complete JSON backup, or restore your ledger on another device. Keep backup files outside any public repository.
+Your personal ledger is stored in the current browser on the current device. Mizan runs without sign-in, bank connections, or external assets. Use **Settings → Data & backups** to export a CSV, download a password-encrypted or unencrypted JSON backup, or restore your ledger on another device. Keep the backup password separately. Anyone with an unencrypted backup or CSV can read it. Ledger data on the current device is stored in the browser as plaintext.
 
 ## How amounts are counted
 

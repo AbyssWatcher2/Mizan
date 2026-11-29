@@ -1,4 +1,10 @@
 import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
+import { readBackup, isEncryptedBackup, encryptBackup, decryptBackup } from './backup.js';
+
+if (window.top !== window.self) {
+  document.body.textContent = 'Open Mizan directly to use your ledger.';
+  throw new Error('Mizan cannot open inside a frame.');
+}
 
 const glyphs = {
   brand:'M4 7h16M12 7v12M8 19h8M6 7l-3 7h6l-3-7m12 0-3 7h6l-3-7', home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6',
@@ -37,8 +43,8 @@ let readError = false;
 function readStorage(key) {
   try { return localStorage.getItem(key); } catch { readError = true; return null; }
 }
-function loadPersonal() {
-  const raw = readStorage(storageKey);
+let storedSnapshot = readStorage(storageKey);
+function loadPersonal(raw) {
   if (raw === null) return emptyLedger();
   try {
     const parsed = JSON.parse(raw);
@@ -48,7 +54,7 @@ function loadPersonal() {
   return emptyLedger();
 }
 
-let personal = loadPersonal();
+let personal = loadPersonal(storedSnapshot);
 let demo = demoLedger();
 let mode = readStorage(modeKey) === 'personal' || readStorage(storageKey) ? 'personal' : 'demo';
 let ledger = mode === 'demo' ? demo : personal;
@@ -66,14 +72,25 @@ function notify(message) {
   toast.textContent = message;
   toastTimer = setTimeout(() => { toast.textContent = ''; }, 3200);
 }
-function save(next, message, replaceUnreadable = false) {
+async function save(next, message, replaceUnreadable = false, expected = storedSnapshot) {
   if (!validLedger(next)) throw new Error('The change conflicts with an existing entry. Check the amount, date, or linked records.');
-  if (mode === 'personal') {
+  if (mode === 'personal' || replaceUnreadable) {
     if (readError && !replaceUnreadable) throw new Error('Mizan could not read local storage. Restore a backup to replace it, or check browser storage permissions.');
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch { throw new Error('Mizan could not save to this browser. Check storage permissions or available space.'); }
+    const serialized = JSON.stringify(next);
+    const commit = () => {
+      let current;
+      try { current = localStorage.getItem(storageKey); }
+      catch { throw new Error('Mizan could not read storage before saving.'); }
+      if (current !== expected) throw new Error('The ledger changed in another tab. Copy any unfinished edits, then reopen the entry and try again.');
+      try { localStorage.setItem(storageKey, serialized); }
+      catch { throw new Error('Mizan could not save to this browser. Check storage permissions or available space.'); }
+      storedSnapshot = serialized;
+    };
+    const locks = globalThis.navigator?.locks;
+    if (locks) await locks.request(storageKey,commit);
+    else commit();
     personal = next;
+    mode = 'personal';
     readError = false;
   } else demo = next;
   ledger = next;
@@ -90,27 +107,35 @@ function changeMode(next) {
   period = cycleKey(today(), ledger.settings.startDay);
   go('home');
 }
-window.addEventListener('storage', event => {
-  if (event.key !== storageKey || event.newValue === null) return;
+function syncPersonalLedger() {
   try {
-    const updated = JSON.parse(event.newValue);
-    if (validLedger(updated)) {
-      personal = upgradeLedger(updated);
-      if (mode === 'personal') {
-        if (dialog.open) dialog.close();
-        ledger = personal;
-        readError = false;
-        render();
-        notify('Ledger updated in another tab.');
-      }
+    const raw = localStorage.getItem(storageKey);
+    if (raw === storedSnapshot) return;
+    const updated = raw === null ? null : JSON.parse(raw);
+    if (!validLedger(updated)) return;
+    if (mode === 'personal' && (dialog.open || document.querySelector('[data-update-dirty]'))) {
+      notify('The ledger changed in another tab. Copy any unfinished edits before reopening this form.');
+      return;
     }
-  } catch { /* An invalid external change does not replace the open ledger. */ }
+    storedSnapshot = raw;
+    personal = upgradeLedger(updated);
+    readError = false;
+    if (mode === 'personal') {
+      ledger = personal;
+      render();
+      notify('Ledger updated in another tab.');
+    }
+  } catch { /* Preserve the local ledger if the incoming data cannot be read. */ }
+}
+window.addEventListener('storage', event => {
+  if (event.key === storageKey) syncPersonalLedger();
 });
 function go(next) {
   if (view !== next) window.scrollTo(0, 0);
   view = next;
   history.replaceState(null, '', `#${view}`);
   render();
+  syncPersonalLedger();
 }
 window.addEventListener('hashchange', () => {
   const next = location.hash.slice(1);
@@ -529,7 +554,7 @@ function settingsPage() {
     </div><div class="inline-actions"><button type="submit" class="primary">Save preferences</button></div></form>`;
   const rows = ledger.categories.map(category => `<button type="button" class="item-row" data-action="edit-category" ${attrId(category.id)}>${rowIcon(category.icon)}<span><strong>${e(category.name)}</strong><small>${category.type === 'income' ? 'Income' : 'Expense'}${category.archived ? ' · Archived' : ''}</small></span>${icon('edit',16)}</button>`).join('');
   const favorites = ledger.favorites.map(item => `<div class="summary-row"><span>${e(item.name)} · ${amt(item.amount)}</span><div class="inline-actions">${idButton('Use','favorite-entry',item.id,'secondary')}${idButton('Remove','remove-favorite',item.id,'ghost')}</div></div>`).join('');
-  const data = `<div class="page-stack"><p class="small muted">A full backup includes all ledger data and settings. Save a copy before clearing site data or changing phones.</p><div class="inline-actions">
+  const data = `<div class="page-stack"><p class="small muted">A full backup includes all ledger data and settings. You can protect the file with a password. CSV exports are readable by anyone with the file.</p><div class="inline-actions">
     ${button('Download backup','backup','secondary','download')}${button('Restore backup','restore','secondary')}${button('Export CSV','csv','secondary','download')}</div></div>`;
   const updates = `<div class="inline-actions">
     ${button('Check for updates','check-update','secondary','',!serviceWorker || updatePending || updateReady ? 'disabled' : '')}
@@ -556,10 +581,10 @@ function formError(message) {
   field.textContent = message;
   field.hidden = false;
 }
-function update(mutator, message) {
+async function update(mutator, message) {
   const next = structuredClone(ledger);
   mutator(next);
-  save(next,message);
+  await save(next,message);
 }
 function put(list, item) {
   const index = list.findIndex(row => row.id === item.id);
@@ -642,7 +667,7 @@ function drawEntry(keepFocus = false) {
     ${!existing && !source && type !== 'refund' ? `<label class="check"><input type="checkbox" name="favorite" ${values.favorite ? 'checked' : ''}> Save as a favorite</label>` : ''}
     ${editingTools ? `<div class="inline-actions">${editingTools}</div>` : ''}`;
   const title = existing ? 'Edit entry' : source ? 'Confirm occurrence' : refundOriginal ? 'Record refund' : isDuplicate ? 'Duplicate entry' : 'New entry';
-  showDialog(title,content,data => {
+  showDialog(title,content,async data => {
     const nativeAmount = positiveAmount(data.get('amount'));
     const foreignRate = currency === base ? undefined : locked ? rate : exchangeRate(data.get('exchangeRate'));
     if (currency !== base && !Number.isFinite(foreignRate)) throw new Error('Enter a positive exchange rate with up to eight decimal places.');
@@ -694,7 +719,7 @@ function drawEntry(keepFocus = false) {
     }
     const refunds = linkedRefunds(existing);
     if (refunds.length && (nativeAmount < refunds.reduce((sum,r) => sum + enteredAmount(r),0) || amount < refunds.reduce((sum,r) => sum + r.amount,0) || refunds.some(r => r.date < date))) throw new Error('The amount and date must cover the refunds already linked to this expense.');
-    update(next => {
+    await update(next => {
       put(next.transactions,entry);
       if (data.get('favorite')) next.favorites.push(makeFavorite(entry));
     },source ? 'Occurrence recorded.' : existing ? 'Entry updated.' : 'Entry added.');
@@ -727,12 +752,12 @@ function editAccount(id) {
   showDialog(existing ? 'Edit account' : 'Add account',`${label('Name',textInput('name',existing?.name || '','required maxlength="100"'))}
     ${label('Type',select('type',Object.entries(accountTypes),type))}
     ${label('Opening balance',amountInput('opening',existing ? existing.opening * (type === 'card' ? -1 : 1) : 0))}
-    <p class="small muted">For a credit card, enter the amount you owed as a positive number.</p>`,data => {
+    <p class="small muted">For a credit card, enter the amount you owed as a positive number.</p>`,async data => {
     const opening = minor(data.get('opening'));
     if (!Number.isSafeInteger(opening)) throw new Error('Enter a valid opening balance.');
     const type = data.get('type');
     const account = {id:existing?.id || uid(),name:named(data.get('name')),type,opening:type === 'card' ? -opening : opening};
-    update(next => put(next.accounts,account),'Account saved.');
+    await update(next => put(next.accounts,account),'Account saved.');
     dialog.close();
   },{actions:editTools(existing,'account')});
   dialog.dataset.recordId = id || '';
@@ -746,9 +771,9 @@ function editBill(id, partial = {}) {
     ${label('Name',textInput('name',details.name || '','required maxlength="100"'))}
     <div class="form-grid">${label('Type',select('kind',[['bill','Bill'],['subscription','Subscription'],['paycheck','Paycheck']],kind))}${label('Repeats',select('interval',Object.entries(intervals),details.interval || 'monthly'))}</div>
     <div class="form-grid">${label('Expected amount',amountInput('amount',details.amount))}${label('First due date',dateInput('start',details.start || today()))}</div>
-    <div class="form-grid">${label('Account',select('account',accountOptions(),details.account,'required'))}${label('Category',categoryPicker('category',details.category,{first:kind === 'paycheck' ? 'income' : 'expense',attrs:'aria-label="Category" required'}))}</div>`,data => {
+    <div class="form-grid">${label('Account',select('account',accountOptions(),details.account,'required'))}${label('Category',categoryPicker('category',details.category,{first:kind === 'paycheck' ? 'income' : 'expense',attrs:'aria-label="Category" required'}))}</div>`,async data => {
     const bill = {id:existing?.id || uid(),name:named(data.get('name')),kind:data.get('kind'),interval:data.get('interval'),amount:positiveAmount(data.get('amount')),start:data.get('start'),account:data.get('account'),category:data.get('category')};
-    update(next => put(next.bills,bill),'Schedule saved.');
+    await update(next => put(next.bills,bill),'Schedule saved.');
     dialog.close();
   },{actions:editTools(existing,'bill')});
   dialog.dataset.recordId = id || '';
@@ -756,11 +781,11 @@ function editBill(id, partial = {}) {
 function editBudget(id) {
   const existing = ledger.budgets.find(b => b.id === id);
   const used = ledger.budgets.filter(b => b.id !== id).map(b => b.category);
-  showDialog(existing ? 'Edit budget' : 'Add budget',`${label('Budget for',categoryPicker('category',existing?.category,{overall:!used.includes(''),used,attrs:'aria-label="Budget for"'}))}${label('Limit per period',amountInput('amount',existing?.amount))}`,data => {
+  showDialog(existing ? 'Edit budget' : 'Add budget',`${label('Budget for',categoryPicker('category',existing?.category,{overall:!used.includes(''),used,attrs:'aria-label="Budget for"'}))}${label('Limit per period',amountInput('amount',existing?.amount))}`,async data => {
     const category = data.get('category');
     if (category === null) throw new Error('Every available category already has a budget.');
     const budget = {id:existing?.id || uid(),category,amount:positiveAmount(data.get('amount'))};
-    update(next => put(next.budgets,budget),'Budget saved.');
+    await update(next => put(next.budgets,budget),'Budget saved.');
     dialog.close();
   },{actions:editTools(existing,'budget')});
   dialog.dataset.recordId = id || '';
@@ -770,9 +795,9 @@ function editGoal(id) {
   showDialog(existing ? 'Edit savings goal' : 'Add savings goal',`
     ${label('Name',textInput('name',existing?.name || '','required maxlength="100"'))}
     ${label('Target amount',amountInput('target',existing?.target))}
-    ${label('Target date (optional)',dateInput('date',existing?.date || '',false))}`,data => {
+    ${label('Target date (optional)',dateInput('date',existing?.date || '',false))}`,async data => {
     const goal = {id:existing?.id || uid(),name:named(data.get('name')),target:positiveAmount(data.get('target')),date:data.get('date'),contributions:existing?.contributions || []};
-    update(next => put(next.goals,goal),'Savings goal saved.');
+    await update(next => put(next.goals,goal),'Savings goal saved.');
     dialog.close();
   },{actions:editTools(existing,'goal')});
   dialog.dataset.recordId = id || '';
@@ -791,11 +816,11 @@ function editContribution(id, other) {
     ${label('Type',select('direction',[['in','Set aside'],['out','Withdraw']],existing?.amount < 0 ? 'out' : 'in'))}
     ${label('Amount',amountInput('amount',existing ? Math.abs(existing.amount) : undefined))}
     ${label('Date',dateInput('date',existing?.date || today()))}
-    <p class="small muted">Goal contributions track earmarked money. Record an account transfer separately if you moved it.</p>`,data => {
+    <p class="small muted">Goal contributions track earmarked money. Record an account transfer separately if you moved it.</p>`,async data => {
     const amount = positiveAmount(data.get('amount')) * (data.get('direction') === 'out' ? -1 : 1);
     const nextContributions = goal.contributions.filter(c => c.id !== existing?.id);
     if (nextContributions.reduce((sum,c) => sum + c.amount,amount) < 0) throw new Error('The withdrawal would leave this goal below zero.');
-    update(next => {
+    await update(next => {
       const edited = next.goals.find(g => g.id === id);
       put(edited.contributions,{id:existing?.id || uid(),amount,date:data.get('date')});
     },'Contribution saved.');
@@ -807,9 +832,9 @@ function editProject(id) {
   showDialog(existing ? 'Edit trip or project' : 'Add trip or project',`
     ${label('Name',textInput('name',existing?.name || '','required maxlength="100"'))}
     ${label('Budget (optional)',amountInput('budget',existing?.budget || undefined,false))}
-    ${label('Note',textArea('note',existing?.note || ''))}`,data => {
+    ${label('Note',textArea('note',existing?.note || ''))}`,async data => {
     const project = {id:existing?.id || uid(),name:named(data.get('name')),budget:data.get('budget').trim() ? positiveAmount(data.get('budget')) : 0,note:data.get('note').trim()};
-    update(next => put(next.projects,project),'Project saved.');
+    await update(next => put(next.projects,project),'Project saved.');
     dialog.close();
   },{actions:editTools(existing,'project')});
   dialog.dataset.recordId = id || '';
@@ -822,9 +847,9 @@ function editCategory(id) {
     ${existing ? `<p class="small muted">${existing.type === 'income' ? 'Income category' : 'Expense category'}</p>` : label('Type',select('type',[['expense','Expense'],['income','Income']],'expense'))}
     ${label('Chart color',select('color',['Pine','Apricot','Slate blue','Orchid','Olive','Clay','Lavender','Lake'].map((name,i) => [String(i),name]),String(existing?.color ?? ledger.categories.length % palette.length)))}
     <label class="check"><input type="checkbox" name="archived" ${existing?.archived ? 'checked' : ''}> Archive this category</label>${controls}`;
-  showDialog(existing ? 'Edit category' : 'Add category',content,data => {
+  showDialog(existing ? 'Edit category' : 'Add category',content,async data => {
     const category = {id:existing?.id || uid(),name:named(data.get('name')),type:existing?.type || data.get('type'),icon:existing?.icon || 'grid',color:Number(data.get('color')),archived:Boolean(data.get('archived'))};
-    update(next => put(next.categories,category),'Category saved.');
+    await update(next => put(next.categories,category),'Category saved.');
     dialog.close();
   });
   dialog.dataset.recordId = id || '';
@@ -855,24 +880,51 @@ function exportCsv() {
   }
   download(`mizan-transactions-${today()}.csv`,'text/csv;charset=utf-8',rows.map(row => row.map(csvText).join(',')).join('\r\n') + '\r\n');
 }
+function downloadBackup() {
+  const plain = button('Download unencrypted','backup-plain','secondary');
+  if (!globalThis.crypto?.subtle) {
+    showDialog('Download backup','<p>Open Mizan in a secure browser context to encrypt a backup.</p>',null,{actions:plain});
+    return;
+  }
+  showDialog('Download backup',`<p>Protect the backup with a password. Keep it somewhere safe so you can restore the file later.</p>
+    ${label('Backup password',textInput('password','','type="password" autocomplete="new-password" minlength="12" maxlength="256" required'))}
+    ${label('Repeat password',textInput('confirm','','type="password" autocomplete="new-password" minlength="12" maxlength="256" required'))}`,async data => {
+    const password = data.get('password');
+    if (password !== data.get('confirm')) throw new Error('The passwords must match.');
+    const form = dialog.querySelector('form');
+    const encrypted = await encryptBackup(ledger,password);
+    if (!dialog.open || !form.isConnected) return;
+    download(`mizan-encrypted-backup-${today()}.json`,'application/json',encrypted);
+    dialog.close();
+  },{actions:plain,submit:'Download encrypted'});
+}
+
+function previewRestore(parsed, expected) {
+  if (!validLedger(parsed)) throw new Error('This file is not a valid Mizan backup.');
+  const counts = `${parsed.transactions.length} ${parsed.transactions.length === 1 ? 'entry' : 'entries'} across ${parsed.accounts.length} ${parsed.accounts.length === 1 ? 'account' : 'accounts'}`;
+  confirmAction('Replace personal ledger?',`This backup contains ${counts}. Restore it on this device?`,async () => {
+    await save(upgradeLedger(parsed),'Backup restored.',true,expected);
+    period = cycleKey(today(),ledger.settings.startDay);
+    filters = defaultFilters();
+    dialog.close();
+    go('home');
+  },'Restore backup');
+}
+
 function restore() {
+  const expected = storedSnapshot;
   showDialog('Restore backup',`<p>Choose a Mizan backup. Restoring replaces the personal ledger and settings on this device.</p>
     ${label('Backup file',textInput('backup','','type="file" accept=".json,application/json" required'))}`,async data => {
-    const file = data.get('backup');
-    let parsed;
-    try { parsed = JSON.parse(await file.text()); } catch { throw new Error('Choose a readable Mizan JSON backup.'); }
-    if (!validLedger(parsed)) throw new Error('This file is not a valid Mizan backup.');
-    const counts = `${parsed.transactions.length} ${parsed.transactions.length === 1 ? 'entry' : 'entries'} across ${parsed.accounts.length} ${parsed.accounts.length === 1 ? 'account' : 'accounts'}`;
-    confirmAction('Replace personal ledger?',`This backup contains ${counts}. Restore it on this device?`,() => {
-      const previousMode = mode;
-      mode = 'personal';
-      try { save(upgradeLedger(parsed),'Backup restored.',true); }
-      catch (error) { mode = previousMode; throw error; }
-      period = cycleKey(today(),ledger.settings.startDay);
-      filters = defaultFilters();
-      dialog.close();
-      go('home');
-    },'Restore backup');
+    const form = dialog.querySelector('form');
+    const parsed = await readBackup(data.get('backup'));
+    if (!dialog.open || !form.isConnected) return;
+    if (!isEncryptedBackup(parsed)) { previewRestore(parsed,expected); return; }
+    if (!globalThis.crypto?.subtle) throw new Error('Open Mizan in a secure browser context to unlock this backup.');
+    showDialog('Unlock backup',label('Backup password',textInput('password','','type="password" autocomplete="current-password" maxlength="256" required')),async credentials => {
+      const unlockForm = dialog.querySelector('form');
+      const ledgerBackup = await decryptBackup(parsed,credentials.get('password'));
+      if (dialog.open && unlockForm.isConnected) previewRestore(ledgerBackup,expected);
+    },{submit:'Unlock backup'});
   },{submit:'Review backup'});
 }
 function deleteRecord(kind) {
@@ -890,8 +942,8 @@ function deleteRecord(kind) {
     budget:'Remove this spending limit?', goal:'Remove this goal and its contribution history?',
     project:'Remove this project? Its entries stay in Activity with the project tag cleared.',
   }[kind];
-  confirmAction(`Delete ${kind === 'bill' ? 'schedule' : kind}?`,message,() => {
-    update(next => {
+  confirmAction(`Delete ${kind === 'bill' ? 'schedule' : kind}?`,message,async () => {
+    await update(next => {
       drop(next[fields[kind]],id);
       if (kind === 'project') for (const item of [...next.transactions,...next.favorites]) if (item.project === id) item.project = '';
     },'Removed.');
@@ -991,8 +1043,8 @@ const actions = {
     const { id, billId, due, created, ...draft } = original;
     showEntry({draft:{...draft,date:today()},isDuplicate:true});
   },
-  'save-existing-favorite': () => {
-    update(next => next.favorites.push(makeFavorite(entryContext.existing)),'Favorite saved.');
+  'save-existing-favorite': async () => {
+    await update(next => next.favorites.push(makeFavorite(entryContext.existing)),'Favorite saved.');
     dialog.close();
   },
   'favorite-entry': target => {
@@ -1005,8 +1057,8 @@ const actions = {
     const entry = entryContext.existing;
     const refunds = linkedRefunds(entry);
     const message = refunds.length ? `This also removes ${refunds.length} linked ${refunds.length === 1 ? 'refund' : 'refunds'}.` : entry.billId ? 'This entry will be removed from the ledger. Its occurrence can be confirmed again if still scheduled.' : 'Remove this entry from your ledger?';
-    confirmAction('Delete entry?',message,() => {
-      update(next => {
+    confirmAction('Delete entry?',message,async () => {
+      await update(next => {
         drop(next.transactions,entry.id);
         for (const item of refunds) drop(next.transactions,item.id);
       },'Entry deleted.');
@@ -1016,8 +1068,8 @@ const actions = {
   'delete-record': target => deleteRecord(target.dataset.id),
   'delete-contribution': target => {
     const {id,other} = target.dataset;
-    confirmAction('Delete contribution?','Remove this contribution from the goal history?',() => {
-      update(next => {
+    confirmAction('Delete contribution?','Remove this contribution from the goal history?',async () => {
+      await update(next => {
         const goal = next.goals.find(g => g.id === id);
         drop(goal.contributions,other);
         if (goal.contributions.reduce((sum,c) => sum + c.amount,0) < 0) throw new Error('Remove or adjust the linked goal withdrawals first.');
@@ -1025,10 +1077,10 @@ const actions = {
       dialog.close();
     });
   },
-  'move-category': target => {
+  'move-category': async target => {
     const id = dialog.dataset.recordId;
     const offset = Number(target.dataset.step);
-    update(next => {
+    await update(next => {
       const index = next.categories.findIndex(c => c.id === id);
       const to = index + offset;
       if (to >= 0 && to < next.categories.length) {
@@ -1038,20 +1090,24 @@ const actions = {
     },'Categories reordered.');
     editCategory(id);
   },
-  'save-note': () => {
+  'save-note': async () => {
     const data = new FormData(document.querySelector('#review-form'));
-    update(next => { next.notes[period] = data.get('note').trim(); },'Review note saved.');
+    await update(next => { next.notes[period] = data.get('note').trim(); },'Review note saved.');
   },
-  backup: () => download(`mizan-backup-${today()}.json`,'application/json',JSON.stringify(ledger,null,2)),
+  backup: downloadBackup,
+  'backup-plain': () => {
+    download(`mizan-backup-${today()}.json`,'application/json',JSON.stringify(ledger,null,2));
+    dialog.close();
+  },
   restore,
   csv: exportCsv,
 };
 
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   const handler = actions[target?.dataset.action];
   if (typeof handler !== 'function') return;
-  try { handler(target); }
+  try { await handler(target); }
   catch (error) { if (dialog.open) formError(error.message); else notify(error.message); }
 });
 document.addEventListener('submit', async event => {
@@ -1072,7 +1128,7 @@ document.addEventListener('submit', async event => {
     }
     const startDay = Number(data.get('startDay'));
     const previousDay = ledger.settings.startDay;
-    update(next => {
+    await update(next => {
       next.settings = {currency:hasLedgerAmounts(next) ? next.settings.currency : data.get('currency'),dateStyle:data.get('dateStyle'),theme:data.get('theme'),startDay,hide:Boolean(data.get('hide'))};
     },'Preferences saved.');
     if (startDay !== previousDay) period = cycleKey(today(),startDay);
@@ -1124,6 +1180,7 @@ document.addEventListener('keydown', event => {
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
   modalSubmit = undefined;
+  syncPersonalLedger();
   reloadWhenReady();
 });
 render();

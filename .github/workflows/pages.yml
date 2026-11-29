@@ -8,36 +8,43 @@ on:
       - 'test/**'
       - 'package.json'
       - '.github/workflows/pages.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  group: github-pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
   cancel-in-progress: false
 
 jobs:
   prepare:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
       - run: npm run build
       - run: npm test
       - name: Version the app files and offline cache
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
-          for file in app.js model.js style.css; do
+          for file in app.js model.js style.css backup.js; do
             sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js
           done
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: dist
 
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: prepare
     runs-on: ubuntu-latest
     permissions:
@@ -49,4 +56,4 @@ jobs:
     steps:
       - name: Publish site
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
