@@ -10,7 +10,7 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
 3. Use **Settings → Data & backups** to save a copy of your ledger.
 
-![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/screenshots/overview-source-sans.png)
+![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/screenshots/desktop-overview-egp.png)
 
 ## What you can track
 
@@ -19,18 +19,22 @@ Mizan is a local-first personal finance web app. Log expenses and income by hand
 - **Plan.** Track bills, subscriptions, and expected paychecks. Confirm when money moves. Set budgets and savings goals, and tag entries to trips or projects.
 - **Insights.** Compare periods, see spending by category and income by source, and keep a monthly review note.
 
-Use any active category in an income or expense entry, a recurring item, or a budget. Manage the list in **Settings → Categories**.
+## Categories and currencies
 
-## Mobile and budgeting
+Mizan includes 32 starter categories, from Health & pharmacy and Education to Rental income. All active categories appear in the pickers for entries, split expenses, recurring items, and budgets. Add, rename, reorder, or archive categories in **Settings → Categories**.
+
+New ledgers use **EGP**. Choose **EGP** or **USD** when logging an entry. For a USD entry in an EGP ledger, enter the exchange rate to include it in your EGP balances and reports. Activity and CSV export keep both amounts. Existing ledgers retain their currency and amounts.
+
+## Screenshots
 
 <p>
-  <img src="docs/screenshots/mobile-overview-source-sans.png" width="290" alt="Mizan overview on a phone">
-  <img src="docs/screenshots/mobile-entry-source-sans.png" width="290" alt="Amount-first expense entry on a phone">
+  <img src="docs/screenshots/mobile-overview-egp.png" width="290" alt="Mizan overview on a phone">
+  <img src="docs/screenshots/mobile-usd-entry.png" width="290" alt="Dark-mode USD expense entry with the EGP exchange rate and Education category">
 </p>
 
-![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/screenshots/budgets-source-sans.png)
+![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/screenshots/desktop-budgets-egp.png)
 
-All four screenshots show the sample ledger.
+Screenshots show the sample ledger. The USD entry uses an illustrative exchange rate.
 
 ## Run locally
 
@@ -59,7 +63,6 @@ Your personal ledger is stored in the current browser on the current device. Miz
 - Refunds reduce spending in the period when they’re received. Refunds on split purchases apply to the original categories in entry order.
 - Recurring items appear as upcoming or overdue until you confirm them. Confirming records one transaction.
 - Savings contributions track earmarked money. Record an account transfer separately when moving it.
-- New ledgers use EGP. Choose EGP or USD on an entry. For an entry in a different currency, enter the exchange rate to record its value in the ledger currency. Activity and CSV export include the original and converted amounts. Existing ledgers retain their currency and amounts.
 
 ## Development
 
