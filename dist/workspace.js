@@ -16,7 +16,7 @@ export const emptyExtras = ledger => ({
 
 export function workspace(ui) {
   const { e, button, panel, heading, label, select, textInput, dateInput, textArea, showDialog, empty,
-    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace } = ui;
+    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace, personal } = ui;
   let active = 'Cash flow';
   let filter = {};
   let scenarioId = '';
@@ -194,9 +194,10 @@ export function workspace(ui) {
   }
   function monthClose() {
     const ledger=get();const month=cycleKey(today(),ledger.settings.startDay);
-    const end=addDays(`${moveMonth(month,1)}-${String(ledger.settings.startDay).padStart(2,'0')}`,-1);
-    const reviewText = ledger.accounts.filter(a=>!ledger.reconciliations.some(r=>r.account===a.id && r.date>=today())).map(a=>a.name);
-    saveForm('Close month',date('Closing date',end)+`<p class="small muted">Review unpaid bills, entries in Other, and statement balances before saving. ${reviewText.length ? 'Accounts to review: '+e(reviewText.join(', '))+'.' : ''}</p>`+label('Review notes',textArea('notes','')),async data=>{
+    const end=addDays(`${month}-${String(ledger.settings.startDay).padStart(2,'0')}`,-1);
+    const checks = ['Reviewed account and statement balances','Reviewed uncategorized or Other entries','Reviewed unpaid scheduled items'];
+    const checklist = checks.map((item,index)=>`<label class="check"><input type="checkbox" name="review" value="${index}"> ${e(item)}</label>`).join('');
+    saveForm('Close month',date('Closing date',end)+checklist+label('Review notes',textArea('notes','')),async data=>{
       const date=data.get('date');
       if (date>today()) throw new Error('Choose a closing date on or before today.');
       const period=cycleKey(date,ledger.settings.startDay);
@@ -204,7 +205,7 @@ export function workspace(ui) {
       const {income,expense}=calc({op:'summary',filter:{from,through:date}});
       const accounts=Object.fromEntries(ledger.accounts.map(a=>[a.name,calc({op:'balance',account:a.id,date})]));
       const net_worth=calc({op:'net-worth',date});
-      const notes=data.get('notes').trim();
+      const notes=[data.get('notes').trim(),...data.getAll('review').map(index=>checks[Number(index)])].filter(Boolean).join('\n');
       await update(next=>next.monthCloses.push({id:uid(),period,date,income,expense,net_worth,notes,accounts}),'Month-close snapshot saved.');
     });
   }
@@ -237,6 +238,7 @@ export function workspace(ui) {
     },{submit:'Map columns'});
   }
   function fileMerge() {
+    if (!personal()) throw new Error('Open your personal ledger before merging a backup.');
     const expected=snapshot();
     function review(incoming) {
       const json=JSON.stringify(incoming);
@@ -275,7 +277,14 @@ export function workspace(ui) {
       },'Tile moved.');
       dialog.close();
     },
-    'v1-remove-tile': async t=>{await update(next=>drop(next.reports.find(r=>r.id===active).tiles,t.dataset.id),'Tile removed.');dialog.close();},
+    'v1-remove-tile': async t=>{
+      await update(next=>{
+        const tiles=next.reports.find(r=>r.id===active).tiles;
+        if (tiles.length<=1) throw new Error('Keep at least one tile in a report.');
+        drop(tiles,t.dataset.id);
+      },'Tile removed.');
+      dialog.close();
+    },
     'v1-drill': t=>{
       const tiles=report()?.tiles ?? builtins[active];
       const tile=tiles.find((tile,index)=>(tile.id || String(index))===t.dataset.id);

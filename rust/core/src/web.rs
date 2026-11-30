@@ -44,6 +44,15 @@ fn run(ledger_json: &str, query_json: &str) -> Result<Value> {
             },
         )),
         "summary" => serde_json::to_value(summarize(&ledger, &filter()?)),
+        "summary-ids" => {
+            let ids = q["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            serde_json::to_value(summarize_ids(&ledger, &ids))
+        }
         "entries" => serde_json::to_value(entry_ids(&ledger, &filter()?)),
         "report" => serde_json::to_value(report(
             &ledger,

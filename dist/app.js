@@ -1,4 +1,4 @@
-import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
+import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance as legacyBalance, categoryParts, summarize as legacySummary, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
 import { readBackup, isEncryptedBackup, encryptBackup, decryptBackup } from './backup.js';
 
 import {emptyExtras, workspace} from './workspace.js';
@@ -53,9 +53,9 @@ if (globalThis.indexedDB) {
   try {
     const module = await import('./engine/mizan_core.js');
     await module.default();
-    engine = module.calculate;
     const opened = await openLedgerDatabase(storedSnapshot);
     database = opened.db;
+    engine = module.calculate;
     storedSnapshot = opened.raw;
     if (globalThis.BroadcastChannel) changes = new BroadcastChannel('mizan-ledger-changes');
   } catch (error) {
@@ -66,7 +66,15 @@ function calc(query, source = ledger) {
   if (!engine) throw new Error('Mizan’s reporting engine is not loaded.');
   return JSON.parse(engine(JSON.stringify(source),JSON.stringify(query)));
 }
+function accountBalance(source,account) {
+  return engine ? calc({op:'balance',account:account.id},source) : legacyBalance(source,account);
+}
+function summarize(source,entries) {
+  return engine ? calc({op:'summary-ids',ids:entries.map(entry=>entry.id)},source) : legacySummary(source,entries);
+}
 let selectedEntryIds;
+let activityOrder = 'date';
+const activityColumns = new Set(['category','account']);
 function loadPersonal(raw) {
   if (raw === null) return emptyLedger();
   try {
@@ -415,10 +423,10 @@ const amountInput = (name,value = '',required = true) => textInput(name,formAmou
 const textArea = (name,value) => `<textarea name="${name}" maxlength="2000">${e(value)}</textarea>`;
 const accountOptions = () => ledger.accounts.map(a => [a.id,a.name]);
 const projectOptions = () => ledger.projects.map(p => [p.id,p.name]);
-function categoryPicker(name, selected, {first = 'expense', attrs = 'required', overall = false, used = []} = {}) {
+function categoryPicker(name, selected, {first = 'expense', attrs = 'required', overall = false, used = [], search = ''} = {}) {
   const other = first === 'expense' ? 'income' : 'expense';
   const groups = [first,other].map(type => {
-    const choices = ledger.categories.filter(c => c.type === type && (!c.archived || selected === c.id));
+    const choices = ledger.categories.filter(c => c.type === type && (!c.archived || selected === c.id) && (selected === c.id || c.name.toLowerCase().includes(search.toLowerCase())));
     const options = choices.map(c => {
       const inUse = used.includes(c.id);
       const suffix = c.archived ? ' (archived)' : inUse ? ' (budget exists)' : '';
@@ -432,7 +440,7 @@ function categoryPicker(name, selected, {first = 'expense', attrs = 'required', 
 function filteredActivity() {
   const scope = selectedEntryIds ? ledger.transactions.filter(entry=>selectedEntryIds.has(entry.id)) : filters.range === 'period' ? periodEntries() : ledger.transactions;
   const query = filters.q.trim().toLowerCase();
-  return sortEntries(scope.filter(entry => {
+  const rows = sortEntries(scope.filter(entry => {
     const terms = [entry.name,entry.note,entryCategory(entry),acc(entry.account)?.name,acc(entry.to)?.name].join(' ').toLowerCase();
     const inRange = filters.range !== 'custom' || ((!filters.from || entry.date >= filters.from) && (!filters.until || entry.date <= filters.until));
     return inRange && (!query || terms.includes(query)) && (!filters.type || entry.type === filters.type || (filters.type === 'spending' && ['expense','refund'].includes(entry.type)) || (filters.type === 'cashflow' && entry.type !== 'transfer'))
@@ -440,16 +448,19 @@ function filteredActivity() {
       && (!filters.account || entry.account === filters.account || entry.to === filters.account)
       && (!filters.project || getProject(entry) === filters.project);
   }));
+  if (activityOrder === 'amount') rows.sort((a,b)=>b.amount-a.amount);
+  if (activityOrder === 'name') rows.sort((a,b)=>a.name.localeCompare(b.name));
+  return rows;
 }
 function activityResults() {
   const entries = filteredActivity();
   if (!entries.length) return empty('No entries match these filters.');
   let previousDate;
-  return tableHead + entries.map(entry => {
-    const group = entry.date !== previousDate ? `<h3 class="group-label">${e(dateText(entry.date))}</h3>` : '';
+  return `<div data-columns="${[...activityColumns].join(' ')}">` + tableHead + entries.map(entry => {
+    const group = activityOrder === 'date' && entry.date !== previousDate ? `<h3 class="group-label">${e(dateText(entry.date))}</h3>` : '';
     previousDate = entry.date;
     return group + activityRow(entry);
-  }).join('');
+  }).join('') + '</div>';
 }
 function activityPage() {
   return heading('Activity',button('New entry','new-entry','primary','plus')) + `<div class="page-stack">${panel('Transactions',`<form class="filter" id="filters" role="search">
@@ -458,7 +469,8 @@ function activityPage() {
     ${label('Category',select('category',[['','All categories'],...ledger.categories.map(c => [c.id,c.name])],filters.category))}
     ${label('Account',select('account',[['','All accounts'],...accountOptions()],filters.account))}
     ${label('Project',select('project',[['','All projects'],...projectOptions()],filters.project))}
-    </form><div class="inline-actions">${select('range',[['all','All dates'],['period','Selected period'],['custom','Custom dates']],filters.range,'id="activity-range" aria-label="Date range"')}${filters.range === 'period' ? periodControl() : ''}${button('Clear filters','clear-filters','link-btn')}</div>${filters.range === 'custom' ? `<div class="custom-dates">${label('From',dateInput('from',filters.from,false,'form="filters"'))}${label('Through',dateInput('until',filters.until,false,'form="filters"'))}</div>` : ''}<div id="activity-results">${activityResults()}</div>`)}</div>`;
+    </form><div class="inline-actions">${select('range',[['all','All dates'],['period','Selected period'],['custom','Custom dates']],filters.range,'id="activity-range" aria-label="Date range"')}${filters.range === 'period' ? periodControl() : ''}${button('Clear filters','clear-filters','link-btn')}${engine ? select('sort',[['date','Newest'],['amount','Largest amount'],['name','Description']],activityOrder,'id="activity-sort" aria-label="Sort transactions"')+
+    `<label class="check"><input type="checkbox" data-activity-column="category" ${activityColumns.has('category')?'checked':''}> Category column</label><label class="check"><input type="checkbox" data-activity-column="account" ${activityColumns.has('account')?'checked':''}> Account column</label>` : ''}</div>${filters.range === 'custom' ? `<div class="custom-dates">${label('From',dateInput('from',filters.from,false,'form="filters"'))}${label('Through',dateInput('until',filters.until,false,'form="filters"'))}</div>` : ''}<div id="activity-results">${activityResults()}</div>`)}</div>`;
 }
 
 function accountsPage() {
@@ -595,8 +607,9 @@ function settingsPage() {
     ${button('Reload to update','reload-update','primary','',`id="settings-update-reload" ${updateReady ? '' : 'hidden'}`)}
     </div><p id="update-status" class="small muted update-status" role="status">${e(updateStatus)}</p>`;
   const install = `<p class="small muted">On iPhone, open Mizan in Safari and choose <strong>Share → Add to Home Screen</strong>. On Android, open it in Chrome and choose <strong>Install app</strong> or <strong>Add to Home screen</strong> from the menu.</p>`;
+  const about = '<p class="small muted">Published by CipherVaults. Credits to Mohamed Sayed.</p>';
   return heading('Settings') + `<div class="page-stack"><div class="split-grid">
-    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('App updates',updates)}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}</div>
+    <div class="page-stack">${panel('Preferences',prefs,'',currencyLocked ? 'The ledger currency stays fixed once amounts are recorded. Choose EGP or USD on individual entries.' : 'The ledger currency is used for balances, budgets, and reports.')}${panel('Data & backups',data)}${panel('Favorites',favorites || empty('Save an entry as a favorite to reuse it from the entry form.'))}${panel('App updates',updates)}${panel('Home screen',install,mode === 'personal' ? button('Open sample ledger','demo','link-btn') : '')}${panel('About Mizan',about)}</div>
     ${panel('Categories',rows,button('Add category','edit-category','secondary','plus'),'Rename, reorder, or archive categories.')}</div></div>`;
 }
 
@@ -693,6 +706,8 @@ function drawEntry(keepFocus = false) {
     : type === 'refund' ? `<div class="field"><span>Original expense</span><strong>${e(refundOriginal?.name)}</strong></div>`
     : partList ? '' : label('Category',categoryPicker('category',category,{first:type,attrs:'aria-label="Category" required'}));
   const categoryExtras = type !== 'expense' && type !== 'income' ? '' : `
+    ${engine && !partList ? `<div class="inline-actions">${label('Find a category',textInput('categorySearch','','type="search" placeholder="Search the list"'))}${button('New category','entry-category','secondary','plus')}</div>` : ''}
+
     ${!partList && recentCategories.length ? `<div class="inline-actions"><span class="small muted">Recent</span>${recentCategories.map(id => idButton(cat(id).name,'quick-category',id,'ghost')).join('')}</div>` : ''}
     ${type === 'expense' ? (partList ? `<div><p class="small muted">Split across categories</p><div id="split-rows">${partList.map(splitRow).join('')}</div><div class="inline-actions">${button('Add category row','add-split-row','secondary','plus')}${button('Use one category','toggle-split','ghost')}</div></div>` : button('Split expense','toggle-split','ghost')) : ''}`;
   const editingTools = existing ? [
@@ -703,6 +718,7 @@ function drawEntry(keepFocus = false) {
   const remaining = refundOriginal ? enteredAmount(refundOriginal) - otherRefunds.reduce((sum,item) => sum + enteredAmount(item),0) : 0;
   const remainingBase = refundOriginal ? refundOriginal.amount - otherRefunds.reduce((sum,item) => sum + item.amount,0) : 0;
   const content = `${favorites}${choices}<div class="entry-money">${label('Amount',amountInput('amount',entered?.amount ?? values.amount ?? (refundOriginal ? remaining : undefined)),'entry-amount')}${currencyField}</div>${rateField}
+    ${engine && currency !== base && !locked ? '<p id="entry-conversion" class="small muted"></p>' : ''}
     ${refundOriginal ? `<p class="small muted">${e(money(remaining,currency))} available to refund.</p>` : ''}
     <div class="form-grid">${label(type === 'transfer' ? 'From account' : 'Account',select('account',accounts,sourceAccount,'required'))}${categoryField}</div>${categoryExtras}
     <div class="form-grid">${label('Description',textInput('name',values.name || '','maxlength="100" placeholder="Optional"'))}${label('Date',dateInput('date',values.date || today()))}</div>
@@ -796,12 +812,12 @@ function editAccount(id) {
   const type = existing?.type || 'cash';
   showDialog(existing ? 'Edit account' : 'Add account',`${label('Name',textInput('name',existing?.name || '','required maxlength="100"'))}
     ${label('Type',select('type',Object.entries(accountTypes),type))}
-    ${label('Opening balance',amountInput('opening',existing ? existing.opening * (type === 'card' ? -1 : 1) : 0))}
-    <p class="small muted">For a credit card, enter the amount you owed as a positive number.</p>`,async data => {
+    ${label('Opening balance',amountInput('opening',existing ? existing.opening * (['card','loan'].includes(type) ? -1 : 1) : 0))}
+    <p class="small muted">For a credit card or loan, enter the amount owed as a positive number.</p>`,async data => {
     const opening = minor(data.get('opening'));
     if (!Number.isSafeInteger(opening)) throw new Error('Enter a valid opening balance.');
     const type = data.get('type');
-    const account = {id:existing?.id || uid(),name:named(data.get('name')),type,opening:type === 'card' ? -opening : opening};
+    const account = {id:existing?.id || uid(),name:named(data.get('name')),type,opening:['card','loan'].includes(type) ? -opening : opening};
     await update(next => put(next.accounts,account),'Account saved.');
     dialog.close();
   },{actions:editTools(existing,'account')});
@@ -918,7 +934,7 @@ const csvText = value => {
 };
 function exportCsv() {
   const rows = [['Date','Type','Description','Amount','Currency','Ledger amount','Ledger currency','Exchange rate','Account','To account','Category','Category split','Project','Note','Entry ID','Original expense ID','Scheduled date']];
-  for (const entry of sortEntries(ledger.transactions)) {
+  for (const entry of (engine && view === 'activity' ? filteredActivity() : sortEntries(ledger.transactions))) {
     rows.push([entry.date,entry.type,entry.name,formAmount(enteredAmount(entry)),entry.foreign?.currency ?? ledger.settings.currency,formAmount(entry.amount),ledger.settings.currency,entry.foreign?.rate,acc(entry.account)?.name,
       acc(entry.to)?.name,entryCategory(entry),entry.parts?.map(p => `${cat(p.category)?.name}: ${formAmount(p.amount)}`).join(' | '),
       ledger.projects.find(p => p.id === getProject(entry))?.name,entry.note,entry.id,entry.original,entry.due]);
@@ -1017,6 +1033,7 @@ const financeWorkspace = workspace({
   get:()=>ledger,calc,update,render,download,money,notify,put,drop,dialog,
   drill:ids=>{selectedEntryIds=new Set(ids);filters=defaultFilters();go('activity');},
   snapshot:()=>storedSnapshot,replace:(next,message,expected)=>save(next,message,true,expected),
+  personal:()=>mode === 'personal',
 });
 const actions = {
   ...financeWorkspace.commands,
@@ -1026,6 +1043,17 @@ const actions = {
   period: target => { period = moveMonth(period,Number(target.dataset.step)); render(); },
   'set-period': target => { period = target.dataset.date; render(); },
   'new-entry': () => showEntry(),
+  'entry-category-back': () => drawEntry(),
+  'entry-category': () => {
+    entryContext.draft = captureDraft();
+    const type = entryContext.draft.type || entryContext.existing?.type || 'expense';
+    showDialog('New category',label('Category name',textInput('name','','required maxlength="100"')),async data=>{
+      const category={id:uid(),name:named(data.get('name')),type,icon:'grid',color:ledger.categories.length%palette.length,archived:false};
+      await update(next=>next.categories.push(category),'Category added.');
+      entryContext.draft.category=category.id;
+      drawEntry();
+    },{actions:button('Back to entry','entry-category-back','ghost')});
+  },
   'edit-entry': target => showEntry({existing:txn(target.dataset.id)}),
   'open-plan': target => { plan = target.dataset.plan; go('plan'); document.querySelector(`#tab-${plan}`)?.focus({preventScroll:true}); },
   'toggle-hide': () => update(next => { next.settings.hide = !next.settings.hide; }),
@@ -1200,13 +1228,40 @@ function markUnfinishedEdit(event) {
 
 document.addEventListener('input', event => {
   markUnfinishedEdit(event);
-  if (event.target.form?.id !== 'filters') return;
+  const input=event.target;
+  if (engine && input.form?.id === 'dialog-form') {
+    if (input.name==='categorySearch') {
+      const picker = dialog.querySelector('[name="category"]');
+      const type = entryContext.draft?.type || entryContext.existing?.type || 'expense';
+      const sample = document.createElement('template');
+      sample.innerHTML=categoryPicker('category',picker.value,{first:type,search:input.value});
+      picker.innerHTML=sample.content.firstElementChild.innerHTML;
+    }
+    if (input.name==='amount' || input.name==='exchangeRate') {
+      const caption=dialog.querySelector('#entry-conversion');
+      if (caption) {
+        const total=minor(input.form.elements.amount.value);
+        const rate=exchangeRate(input.form.elements.exchangeRate.value);
+        caption.textContent=total>0 && Number.isFinite(rate) ? 'Ledger amount '+money(convertAmount(total,rate)) : '';
+      }
+    }
+  }
+  if (input.form?.id !== 'filters') return;
   filters[event.target.name] = event.target.value;
   document.querySelector('#activity-results').innerHTML = activityResults();
 });
 document.addEventListener('change', event => {
   markUnfinishedEdit(event);
   const target = event.target;
+  if (target.id === 'activity-sort') {
+    activityOrder=target.value;
+    document.querySelector('#activity-results').innerHTML=activityResults();
+  }
+  if (target.dataset?.activityColumn) {
+    if (target.checked) activityColumns.add(target.dataset.activityColumn);
+    else activityColumns.delete(target.dataset.activityColumn);
+    document.querySelector('#activity-results').innerHTML=activityResults();
+  }
   if (engine && target.name === 'scenario') financeWorkspace.setScenario(target.value);
   if (target.id === 'activity-range') {
     filters.range = target.value;

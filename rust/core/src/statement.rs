@@ -136,6 +136,14 @@ pub fn statement_preview(
 }
 
 pub fn csv_export(ledger: &Ledger, filter: &Filter) -> Result<Vec<u8>> {
+    csv_export_selected(ledger, filter, None)
+}
+
+pub fn csv_export_selected(
+    ledger: &Ledger,
+    filter: &Filter,
+    selection: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Vec<u8>> {
     use crate::entry_ids;
     let ids = entry_ids(ledger, filter);
     let mut writer = csv::Writer::from_writer(Vec::new());
@@ -163,7 +171,9 @@ pub fn csv_export(ledger: &Ledger, filter: &Filter) -> Result<Vec<u8>> {
     let mut entries: Vec<&Entry> = ledger
         .transactions
         .iter()
-        .filter(|e| ids.binary_search(&e.id).is_ok())
+        .filter(|e| {
+            ids.binary_search(&e.id).is_ok() && selection.is_none_or(|ids| ids.contains(&e.id))
+        })
         .collect();
     entries.sort_by(|a, b| (b.date, b.created, &b.id).cmp(&(a.date, a.created, &a.id)));
     let account = |id: &str| {

@@ -105,6 +105,15 @@ fn compatible_encrypted_backup_keeps_records_and_rejects_the_wrong_password() {
     assert_eq!(decode_backup(&encrypted, password).unwrap(), l);
 }
 #[test]
+fn rust_restores_an_encrypted_webcrypto_backup() {
+    let input = include_str!("../../../test/webcrypto-backup.json");
+    let restored = decode_backup(input, "Mizan test fixture").unwrap();
+    assert_eq!(restored.transactions.len(), 1);
+    assert_eq!(restored.transactions[0].id, "fixture-amount");
+    assert_eq!(restored.transactions[0].entered(), 250);
+    assert_eq!(restored.transactions[0].amount, 12500);
+}
+#[test]
 fn forecast_and_net_worth_use_as_of_dates_and_do_not_change_posting() {
     let mut l = ledger();
     l.accounts[0].opening = 100000;

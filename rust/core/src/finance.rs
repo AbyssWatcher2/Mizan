@@ -204,6 +204,13 @@ pub fn summarize(ledger: &Ledger, filter: &Filter) -> Totals {
             .filter(|f| matches_fact(f, filter, &filter.search.to_lowercase())),
     )
 }
+pub fn summarize_ids(ledger: &Ledger, ids: &BTreeSet<&str>) -> Totals {
+    totals_from_facts(
+        facts(ledger)
+            .into_iter()
+            .filter(|row| ids.contains(row.entry.id.as_str())),
+    )
+}
 fn totals_from_facts<'a>(rows: impl Iterator<Item = Fact<'a>>) -> Totals {
     let mut result = Totals::default();
     for row in rows {
@@ -237,7 +244,7 @@ pub fn entry_ids(ledger: &Ledger, filter: &Filter) -> Vec<String> {
         .into_iter()
         .collect()
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Cell {
     pub row: String,
     pub column: String,

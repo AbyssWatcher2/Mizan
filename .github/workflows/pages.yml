@@ -2,11 +2,11 @@ name: Deploy Mizan to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, mizan-v1]
     paths:
       - 'dist/**'
       - 'rust/core/**'
-      - 'scripts/build-web.sh'
+      - 'scripts/**'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'test/**'
@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: github-pages-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  group: github-pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -42,12 +42,18 @@ jobs:
       - run: npm run build
       - run: npm test
       - name: Version the app files and offline cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
           for file in app.js model.js style.css backup.js workspace.js v1-storage.js engine/mizan_core.js engine/mizan_core_bg.wasm; do
             sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js dist/workspace.js dist/engine/mizan_core.js
           done
+          sed -i "s|mizan_core_bg.wasm'|mizan_core_bg.wasm?v=${GITHUB_SHA}'|g" dist/engine/mizan_core.js
+      - name: Verify web migration and offline use
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps chromium webkit
+          node scripts/web-smoke.mjs
+          MIZAN_TEST_BROWSER=webkit node scripts/web-smoke.mjs
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

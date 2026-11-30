@@ -259,3 +259,12 @@ dialog::backdrop{background:#101c18a0}
 .stacked-track button{border:0;min-width:0;padding:0}
 .statement-row{border-bottom:1px solid var(--border);padding-block:9px}
 @media(max-width:800px){.report-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#activity-sort{width:auto}
+[data-columns]:not([data-columns~="category"]) .activity-row>.row-cell:nth-child(3),
+[data-columns]:not([data-columns~="category"]) .table-head>span:nth-child(3),
+[data-columns]:not([data-columns~="account"]) .activity-row>.row-cell:nth-child(4),
+[data-columns]:not([data-columns~="account"]) .table-head>span:nth-child(4){display:none}
+@media(min-width:546px){
+[data-columns=""] :is(.activity-row,.table-head){grid-template-columns:38px minmax(0,1fr) auto}
+[data-columns="category"] :is(.activity-row,.table-head),[data-columns="account"] :is(.activity-row,.table-head){grid-template-columns:38px minmax(0,1.4fr) minmax(0,.85fr) auto}
+}

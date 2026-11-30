@@ -3,9 +3,10 @@
     windows_subsystem = "windows"
 )]
 
+mod chart;
 mod store;
 
-use chrono::{Local, NaiveDate};
+use chrono::{Days, Local, NaiveDate};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Space,
 };
@@ -48,12 +49,32 @@ fn main() -> iced::Result {
         return Ok(());
     }
     iced::application("Mizan", App::update, App::view)
-        .theme(
-            |app: &App| match app.ledger.as_ref().map(|l| l.settings.theme.as_str()) {
-                Some("dark") => Theme::Dark,
-                _ => Theme::Light,
-            },
-        )
+        .theme(|app: &App| {
+            let dark = matches!(
+                app.ledger.as_ref().map(|l| l.settings.theme.as_str()),
+                Some("dark")
+            );
+            Theme::custom(
+                "Mizan".into(),
+                if dark {
+                    iced::theme::Palette {
+                        background: color!(0x151d19),
+                        text: color!(0xf1f0e6),
+                        primary: color!(0xa5ceb9),
+                        success: color!(0xadcfac),
+                        danger: color!(0xefac9a),
+                    }
+                } else {
+                    iced::theme::Palette {
+                        background: color!(0xf7f6f1),
+                        text: color!(0x192e27),
+                        primary: color!(0x245b4c),
+                        success: color!(0x255848),
+                        danger: color!(0x9b402e),
+                    }
+                },
+            )
+        })
         .subscription(App::subscription)
         .window_size((1150.0, 790.0))
         .run_with(|| (App::open(), Task::none()))
@@ -67,6 +88,52 @@ fn id() -> String {
 }
 fn stringify(error: impl fmt::Display) -> String {
     error.to_string()
+}
+fn open_releases() -> Result<()> {
+    const URL: &str = "https://github.com/AbyssWatcher2/Mizan/releases/latest";
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut process = std::process::Command::new("rundll32.exe");
+        process.arg("url.dll,FileProtocolHandler");
+        process
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(URL).spawn().map_err(stringify)?;
+    Ok(())
+}
+
+const CLOSE_CHECKS: [(&str, &str); 3] = [
+    ("review accounts", "Reviewed account and statement balances"),
+    (
+        "review categories",
+        "Reviewed uncategorized or Other entries",
+    ),
+    ("review schedule", "Reviewed unpaid scheduled items"),
+];
+
+fn close_notes(form: &Form) -> String {
+    let mut lines = Vec::new();
+    if !form.get("note").trim().is_empty() {
+        lines.push(form.get("note").trim());
+    }
+    lines.extend(
+        CLOSE_CHECKS
+            .into_iter()
+            .filter(|(key, _)| form.get(key) == "true")
+            .map(|(_, label)| label),
+    );
+    lines.join("\n")
+}
+
+fn activity_amount(entry: &Entry) -> i64 {
+    if entry.kind == "expense" {
+        -entry.amount
+    } else {
+        entry.amount
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +181,7 @@ struct Form {
     kind: &'static str,
     id: String,
     fields: BTreeMap<&'static str, String>,
+    parts: Vec<(String, String)>,
 }
 impl Form {
     fn new(kind: &'static str, id: String) -> Self {
@@ -121,6 +189,7 @@ impl Form {
             kind,
             id,
             fields: BTreeMap::new(),
+            parts: vec![],
         }
     }
     fn set(&mut self, field: &'static str, value: impl Into<String>) {
@@ -138,11 +207,67 @@ impl Form {
             .map_err(|_| format!("Enter a valid {field} as YYYY-MM-DD."))
     }
 }
+fn entry_form(entry: &Entry, currency: &str, id: String) -> Form {
+    let mut form = Form::new("Entry", id);
+    form.set("type", &entry.kind);
+    form.set("name", &entry.name);
+    form.set("account", &entry.account);
+    form.set("category", entry.category.as_deref().unwrap_or_default());
+    form.set("project", &entry.project);
+    form.set("note", &entry.note);
+    form.set("date", entry.date.to_string());
+    form.set("to", entry.to.as_deref().unwrap_or_default());
+    form.set("amount", decimal(entry.entered()));
+    form.set(
+        "currency",
+        entry.foreign.as_ref().map_or(currency, |f| &f.currency),
+    );
+    if let Some(fx) = &entry.foreign {
+        form.set("rate", fx.rate.to_string());
+    }
+    if let Some(original) = &entry.original {
+        form.set("original", original);
+    }
+    if let Some(parts) = &entry.parts {
+        let amounts = entry.foreign.as_ref().and_then(|f| f.parts.as_ref());
+        form.parts = parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| {
+                let amount = amounts
+                    .and_then(|a| a.get(i))
+                    .copied()
+                    .unwrap_or(part.amount);
+                (part.category.clone(), decimal(amount))
+            })
+            .collect();
+    }
+    form
+}
 #[derive(Clone, Debug)]
 enum Message {
     Go(Page),
     New(&'static str),
     EditEntry(String),
+    EditRecord(&'static str, String),
+    PayDebt(String),
+    Favorite(String),
+    NewEntryCategory,
+    EditCategory(String),
+    MoveCategory(String, isize),
+    Split,
+    SplitAmount(usize, String),
+    SplitCategory(usize, String),
+    RemoveSplit(usize),
+    Sort(&'static str),
+    Column(&'static str, bool),
+    Scenario(String),
+    EditTile(String),
+    MoveTile(String, isize),
+    RemoveTile(String),
+    SelectStatement(usize, bool),
+    ClassifyStatement(usize, String),
+    OpenReleases,
     FormField(&'static str, String),
     Cancel,
     Save,
@@ -166,7 +291,7 @@ enum Pending {
     Backup(String),
     Merge(Ledger, Vec<Option<bool>>),
     Csv(String, Vec<String>),
-    Statement(Vec<StatementRow>),
+    Statement(Vec<StatementRow>, BTreeMap<usize, String>),
 }
 struct App {
     store: Option<Store>,
@@ -174,8 +299,13 @@ struct App {
     page: Page,
     notice: String,
     form: Option<Form>,
+    entry_draft: Option<Form>,
     search: String,
     filter: Filter,
+    dates: [String; 2],
+    order: (&'static str, bool),
+    columns: BTreeSet<&'static str>,
+    scenario: String,
     selection: Option<BTreeSet<String>>,
     pending: Option<Pending>,
     report: String,
@@ -193,8 +323,15 @@ impl App {
             notice,
             page: Page::Overview,
             form: None,
+            entry_draft: None,
             search: String::new(),
             filter: Filter::default(),
+            dates: Default::default(),
+            order: ("Date", true),
+            columns: ["Date", "Account", "Category", "Amount"]
+                .into_iter()
+                .collect(),
+            scenario: String::new(),
             selection: None,
             pending: None,
             report: "Cash flow".into(),
@@ -258,6 +395,14 @@ impl App {
         form.set("measure", "spending");
         form.set("group", "category");
         form.set("width", "1");
+        form.set("scenario kind", "Purchase");
+        form.set("new date", (today() + Days::new(7)).to_string());
+        if kind == "Month close" {
+            let date = cycle_start(today(), ledger.settings.start_day) - Days::new(1);
+            form.set("date", date.to_string());
+        } else if kind == "Report" && ledger.reports.iter().any(|r| r.id == self.report) {
+            form.set("report", &self.report);
+        }
         self.form = Some(form);
         self.notice.clear();
     }
@@ -266,6 +411,7 @@ impl App {
             Message::Go(page) => {
                 self.page = page;
                 self.form = None;
+                self.entry_draft = None;
                 self.pending = None;
                 self.deletion = None;
                 self.selection = None;
@@ -279,25 +425,147 @@ impl App {
                 self.selection = None;
             }
             Message::Filter(key, value) => match key {
-                "from" => self.filter.from = value.parse().ok(),
-                "through" => self.filter.through = value.parse().ok(),
+                "from" => {
+                    self.filter.from = value.parse().ok();
+                    self.dates[0] = value;
+                }
+                "through" => {
+                    self.filter.through = value.parse().ok();
+                    self.dates[1] = value;
+                }
                 "account" => self.filter.account = value,
                 "category" => self.filter.category = value,
                 "project" => self.filter.project = value,
                 _ => (),
             },
+            Message::Sort(key) => self.order = (key, self.order.0 == key && !self.order.1),
+            Message::Column(key, true) => {
+                self.columns.insert(key);
+            }
+            Message::Column(key, false) => {
+                self.columns.remove(key);
+            }
+            Message::Scenario(scenario) => self.scenario = scenario,
+            Message::OpenReleases => {
+                open_releases()?;
+                self.notice = "Opened the official GitHub releases page.".into();
+            }
+            Message::NewEntryCategory => {
+                self.entry_draft = self.form.take();
+                self.new_form("Category");
+                if let (Some(form), Some(entry)) = (&mut self.form, &self.entry_draft) {
+                    form.set("type", entry.get("type"));
+                }
+            }
+            Message::Favorite(id) => {
+                let ledger = self.ledger.as_ref().ok_or("No ledger is open.")?;
+                let entry = ledger
+                    .favorites
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .ok_or("Favorite not found.")?;
+                let mut form = entry_form(entry, &ledger.settings.currency, self::id());
+                form.set("date", today().to_string());
+                self.form = Some(form);
+            }
+            Message::EditCategory(id) => {
+                let ledger = self.ledger.as_ref().unwrap();
+                let category = ledger
+                    .categories
+                    .iter()
+                    .find(|c| c.id == id)
+                    .ok_or("Category not found.")?;
+                let mut form = Form::new("Category", id);
+                form.set("name", &category.name);
+                form.set("type", &category.kind);
+                form.set("archived", category.archived.to_string());
+                self.form = Some(form);
+            }
+            Message::MoveCategory(id, direction) => {
+                let mut next = self.ledger.as_ref().unwrap().clone();
+                if let Some(index) = next.categories.iter().position(|c| c.id == id) {
+                    if let Some(target) = index
+                        .checked_add_signed(direction)
+                        .filter(|&n| n < next.categories.len())
+                    {
+                        next.categories.swap(index, target);
+                        self.commit(next, "Category order saved.")?;
+                    }
+                }
+            }
+            Message::Split => {
+                if let Some(form) = &mut self.form {
+                    if form.parts.is_empty() {
+                        form.parts
+                            .push((form.get("category").into(), String::new()));
+                    }
+                    form.parts.push(Default::default());
+                }
+            }
+            Message::SplitCategory(index, category) => {
+                if let Some(part) = self.form.as_mut().and_then(|f| f.parts.get_mut(index)) {
+                    part.0 = category;
+                }
+            }
+            Message::SplitAmount(index, amount) => {
+                if let Some(part) = self.form.as_mut().and_then(|f| f.parts.get_mut(index)) {
+                    part.1 = amount;
+                }
+            }
+            Message::RemoveSplit(index) => {
+                if let Some(form) = &mut self.form {
+                    if index < form.parts.len() {
+                        form.parts.remove(index);
+                    }
+                    if form.parts.len() < 2 {
+                        form.parts.clear();
+                    }
+                }
+            }
             Message::FormField(key, value) => {
                 if let Some(form) = &mut self.form {
+                    if form.kind == "Entry" && key == "currency" && form.get("rate").is_empty() {
+                        if let Some(rate) = self.ledger.as_ref().and_then(|l| {
+                            l.transactions
+                                .iter()
+                                .filter_map(|t| {
+                                    t.foreign
+                                        .as_ref()
+                                        .filter(|f| f.currency == value)
+                                        .map(|f| (t.date, t.created, f.rate))
+                                })
+                                .max_by_key(|(date, time, _)| (*date, *time))
+                                .map(|(_, _, rate)| rate)
+                        }) {
+                            form.set("rate", rate.to_string());
+                        }
+                    }
                     form.set(key, value);
                 }
             }
             Message::Cancel => {
-                self.form = None;
+                self.form = self.entry_draft.take();
                 self.pending = None;
                 self.deletion = None;
                 self.notice.clear();
             }
             Message::EditEntry(entry_id) => self.edit_entry(&entry_id)?,
+            Message::EditRecord(kind, id) => self.edit_record(kind, id)?,
+            Message::PayDebt(to) => {
+                self.new_form("Entry");
+                let ledger = self.ledger.as_ref().unwrap();
+                if let Some(form) = &mut self.form {
+                    let from = ledger
+                        .accounts
+                        .iter()
+                        .find(|a| matches!(a.kind.as_str(), "cash" | "checking" | "savings"))
+                        .map_or("", |a| a.id.as_str());
+                    form.set("type", "transfer");
+                    form.set("account", from);
+                    form.set("to", &to);
+                    form.set("name", format!("Payment · {}", label_for(ledger, &to)));
+                }
+            }
             Message::Save => self.save_form()?,
             Message::OpenFile(kind) => {
                 return Ok(Task::perform(pick_file(kind), move |result| {
@@ -339,13 +607,119 @@ impl App {
                 self.search.clear();
                 self.selection = Some(ids.into_iter().collect());
             }
-            Message::BuiltIn(name) | Message::SelectReport(name) => self.report = name,
+            Message::BuiltIn(name) => self.report = name,
+            Message::SelectReport(id) => {
+                if let Some(report) = self
+                    .ledger
+                    .as_ref()
+                    .unwrap()
+                    .reports
+                    .iter()
+                    .find(|r| r.id == id)
+                {
+                    self.filter = report.filter.clone();
+                    self.dates = [self.filter.from, self.filter.through]
+                        .map(|date| date.map_or(String::new(), |d| d.to_string()));
+                    self.report = id;
+                }
+            }
+            Message::EditTile(id) => {
+                let report = self
+                    .ledger
+                    .as_ref()
+                    .unwrap()
+                    .reports
+                    .iter()
+                    .find(|r| r.id == self.report)
+                    .ok_or("Select a saved report.")?;
+                let tile = report
+                    .tiles
+                    .iter()
+                    .find(|t| t.id == id)
+                    .ok_or("Tile not found.")?;
+                let mut form = Form::new("Edit tile", id);
+                for (key, value) in [
+                    ("report", &report.id),
+                    ("name", &tile.title),
+                    ("chart", &tile.chart),
+                    ("measure", &tile.measure),
+                    ("group", &tile.group),
+                    ("column", &tile.column),
+                ] {
+                    form.set(key, value);
+                }
+                form.set("width", tile.width.clamp(1, 2).to_string());
+                self.form = Some(form);
+            }
+            Message::MoveTile(id, direction) => {
+                let mut next = self.ledger.as_ref().unwrap().clone();
+                if let Some(report) = next.reports.iter_mut().find(|r| r.id == self.report) {
+                    if let Some(index) = report.tiles.iter().position(|t| t.id == id) {
+                        if let Some(target) = index
+                            .checked_add_signed(direction)
+                            .filter(|&n| n < report.tiles.len())
+                        {
+                            report.tiles.swap(index, target);
+                            self.commit(next, "Tile order saved.")?;
+                        }
+                    }
+                }
+            }
+            Message::RemoveTile(id) => {
+                let mut next = self.ledger.as_ref().unwrap().clone();
+                if let Some(report) = next.reports.iter_mut().find(|r| r.id == self.report) {
+                    if report.tiles.len() <= 1 {
+                        return fail("Keep at least one tile in a report.");
+                    }
+                    report.tiles.retain(|t| t.id != id);
+                    self.commit(next, "Tile removed.")?;
+                }
+            }
+            Message::SelectStatement(index, include) => {
+                if let Some(Pending::Statement(rows, selected)) = &mut self.pending {
+                    if include {
+                        if let Some(row) = rows.iter().find(|r| r.row == index) {
+                            selected.insert(index, row.suggestion.clone());
+                        }
+                    } else {
+                        selected.remove(&index);
+                    }
+                }
+            }
+            Message::ClassifyStatement(index, category) => {
+                if let Some(Pending::Statement(_, selected)) = &mut self.pending {
+                    selected.insert(index, category);
+                }
+            }
             Message::Delete(section, id) => self.deletion = Some((section, id)),
             Message::ConfirmDelete => {
                 if let Some((section, id)) = self.deletion.clone() {
                     let mut next = self.ledger.as_ref().unwrap().clone();
                     if section == "transactions" {
                         can_edit(&next, &id)?;
+                        let refunds: Vec<_> = next
+                            .transactions
+                            .iter()
+                            .filter(|e| e.original.as_deref() == Some(&id))
+                            .map(|e| e.id.clone())
+                            .collect();
+                        for refund in &refunds {
+                            can_edit(&next, refund)?;
+                        }
+                        next.transactions.retain(|e| !refunds.contains(&e.id));
+                        next.tombstones
+                            .entry("transactions".into())
+                            .or_default()
+                            .extend(refunds);
+                    } else if section == "projects" {
+                        for entry in next
+                            .transactions
+                            .iter_mut()
+                            .chain(&mut next.favorites)
+                            .filter(|t| t.project == id)
+                        {
+                            entry.project.clear();
+                        }
                     }
                     let mut value = serde_json::to_value(&next).map_err(stringify)?;
                     value[section]
@@ -386,33 +760,79 @@ impl App {
             .transactions
             .iter()
             .find(|e| e.id == id)
-            .ok_or("Entry not found.")?
-            .clone();
-        let mut form = Form::new("Entry", entry.id.clone());
-        form.set("type", entry.kind);
-        form.set("name", entry.name);
-        form.set("account", entry.account);
-        form.set("category", entry.category.unwrap_or_default());
-        form.set("project", entry.project);
-        form.set("note", entry.note);
-        form.set("date", entry.date.to_string());
-        form.set("to", entry.to.unwrap_or_default());
-        form.set(
-            "amount",
-            decimal(entry.foreign.as_ref().map_or(entry.amount, |f| f.amount)),
-        );
-        form.set(
-            "currency",
-            entry
-                .foreign
-                .as_ref()
-                .map_or(ledger.settings.currency.as_str(), |f| &f.currency),
-        );
-        if let Some(fx) = entry.foreign {
-            form.set("rate", fx.rate.to_string());
-        }
-        if let Some(original) = entry.original {
-            form.set("original", original);
+            .ok_or("Entry not found.")?;
+        self.form = Some(entry_form(
+            entry,
+            &ledger.settings.currency,
+            entry.id.clone(),
+        ));
+        Ok(())
+    }
+    fn edit_record(&mut self, kind: &'static str, id: String) -> Result<()> {
+        let ledger = self.ledger.as_ref().ok_or("No ledger is open.")?;
+        let mut form = Form::new(kind, id.clone());
+        match kind {
+            "Account" => {
+                let record = ledger
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .ok_or("Account not found.")?;
+                form.set("name", &record.name);
+                form.set("type", &record.kind);
+                form.set(
+                    "amount",
+                    decimal(if matches!(record.kind.as_str(), "card" | "loan") {
+                        -record.opening
+                    } else {
+                        record.opening
+                    }),
+                );
+            }
+            "Schedule" => {
+                let record = ledger
+                    .bills
+                    .iter()
+                    .find(|b| b.id == id)
+                    .ok_or("Schedule not found.")?;
+                form.set("name", &record.name);
+                form.set("type", &record.kind);
+                form.set("amount", decimal(record.amount));
+                form.set("date", record.start.to_string());
+                form.set("account", &record.account);
+                form.set("category", &record.category);
+                form.set("interval", &record.interval);
+            }
+            "Budget" => {
+                let record = ledger
+                    .budgets
+                    .iter()
+                    .find(|b| b.id == id)
+                    .ok_or("Budget not found.")?;
+                form.set("amount", decimal(record.amount));
+                form.set("category", &record.category);
+            }
+            "Savings goal" => {
+                let record = ledger
+                    .goals
+                    .iter()
+                    .find(|g| g.id == id)
+                    .ok_or("Goal not found.")?;
+                form.set("name", &record.name);
+                form.set("amount", decimal(record.target));
+                form.set("date", &record.date);
+            }
+            "Project" => {
+                let record = ledger
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or("Project not found.")?;
+                form.set("name", &record.name);
+                form.set("amount", decimal(record.budget));
+                form.set("note", &record.note);
+            }
+            _ => return fail("Unknown record type."),
         }
         self.form = Some(form);
         Ok(())
@@ -510,44 +930,38 @@ impl App {
                         .and_then(|e| e.created)
                         .or_else(|| Some(chrono::Utc::now().timestamp_millis() as u64)),
                 };
-                if kind == "expense" && !form.get("split amount").is_empty() {
-                    let first = form.amount("split amount")?;
-                    if !(1..native).contains(&first) {
-                        return fail("The first split must be smaller than the total.");
-                    }
-                    let base_first = entry
-                        .foreign
-                        .as_ref()
-                        .map_or(Ok(first), |f| convert(first, f.rate))?;
-                    if let Some(f) = &mut entry.foreign {
-                        f.parts = Some(vec![first, native - first]);
-                    }
-                    entry.parts = Some(vec![
-                        Part {
-                            category: category.into(),
-                            amount: base_first,
-                        },
-                        Part {
-                            category: form.get("second category").into(),
-                            amount: total - base_first,
-                        },
-                    ]);
-                } else if let Some(previous) = previous.as_ref().filter(|e| e.parts.is_some()) {
-                    if entry.amount != previous.amount
-                        || entry.category != previous.category
-                        || entry
+                if kind == "expense" && !form.parts.is_empty() {
+                    let mut parts = vec![];
+                    let mut entered = vec![];
+                    let mut running = 0_i64;
+                    let mut converted = 0_i64;
+                    for (category, input) in &form.parts {
+                        let value = parse_amount(input)?;
+                        if value <= 0 {
+                            return fail("Enter a positive amount for every split.");
+                        }
+                        running = running
+                            .checked_add(value)
+                            .ok_or("The split total is too large.")?;
+                        let subtotal = entry
                             .foreign
                             .as_ref()
-                            .map(|f| (&f.currency, f.rate, f.amount))
-                            != previous
-                                .foreign
-                                .as_ref()
-                                .map(|f| (&f.currency, f.rate, f.amount))
-                    {
-                        return fail("Enter the split amounts to change a split purchase.");
+                            .map_or(Ok(running), |f| convert(running, f.rate))?;
+                        parts.push(Part {
+                            category: category.clone(),
+                            amount: subtotal - converted,
+                        });
+                        entered.push(value);
+                        converted = subtotal;
                     }
-                    entry.parts = previous.parts.clone();
-                    entry.foreign = previous.foreign.clone();
+                    if running != native {
+                        return fail("Split amounts must match the entry total.");
+                    }
+                    entry.category = Some(parts[0].category.clone());
+                    entry.parts = Some(parts);
+                    if let Some(f) = &mut entry.foreign {
+                        f.parts = Some(entered);
+                    }
                 }
                 if form.get("favorite") == "true" && kind != "refund" {
                     let mut saved = entry.clone();
@@ -560,34 +974,58 @@ impl App {
                 next.transactions.retain(|e| e.id != entry.id);
                 next.transactions.push(entry);
             }
-            "Account" => next.accounts.push(Account {
-                id: form.id.clone(),
-                name: name.into(),
-                kind: form.get("type").into(),
-                opening: if matches!(form.get("type"), "card" | "loan") {
-                    -amount()?
-                } else {
-                    amount()?
+            "Account" => put_record(
+                &mut next.accounts,
+                |r| &r.id,
+                Account {
+                    id: form.id.clone(),
+                    name: name.into(),
+                    kind: form.get("type").into(),
+                    opening: if matches!(form.get("type"), "card" | "loan") {
+                        -amount()?
+                    } else {
+                        amount()?
+                    },
                 },
-            }),
-            "Category" => next.categories.push(Category {
-                id: form.id.clone(),
-                name: name.into(),
-                kind: form.get("type").into(),
-                icon: "grid".into(),
-                color: (next.categories.len() % 8) as u8,
-                archived: false,
-            }),
-            "Schedule" => next.bills.push(Bill {
-                id: form.id.clone(),
-                name: name.into(),
-                kind: form.get("type").into(),
-                amount: amount()?,
-                start: date()?,
-                interval: form.get("interval").into(),
-                account: account.into(),
-                category: category.into(),
-            }),
+            ),
+            "Category" => {
+                if let Some(category) = next.categories.iter_mut().find(|c| c.id == form.id) {
+                    category.name = name.into();
+                    category.archived = form.get("archived") == "true";
+                } else {
+                    next.categories.push(Category {
+                        id: form.id.clone(),
+                        name: name.into(),
+                        kind: form.get("type").into(),
+                        icon: "grid".into(),
+                        color: (next.categories.len() % 8) as u8,
+                        archived: false,
+                    });
+                }
+                if self.entry_draft.is_some() {
+                    self.commit(next, "Category added.")?;
+                    self.form = self.entry_draft.take();
+                    if let Some(entry) = &mut self.form {
+                        entry.set("category", &form.id);
+                        entry.set("search category", "");
+                    }
+                    return Ok(());
+                }
+            }
+            "Schedule" => put_record(
+                &mut next.bills,
+                |r| &r.id,
+                Bill {
+                    id: form.id.clone(),
+                    name: name.into(),
+                    kind: form.get("type").into(),
+                    amount: amount()?,
+                    start: date()?,
+                    interval: form.get("interval").into(),
+                    account: account.into(),
+                    category: category.into(),
+                },
+            ),
             "Confirm schedule" => {
                 let bill = next
                     .bills
@@ -622,18 +1060,33 @@ impl App {
                     created: None,
                 });
             }
-            "Budget" => next.budgets.push(Budget {
-                id: form.id.clone(),
-                category: category.into(),
-                amount: amount()?,
-            }),
-            "Savings goal" => next.goals.push(Goal {
-                id: form.id.clone(),
-                name: name.into(),
-                target: amount()?,
-                date: form.get("date").into(),
-                contributions: vec![],
-            }),
+            "Budget" => put_record(
+                &mut next.budgets,
+                |r| &r.id,
+                Budget {
+                    id: form.id.clone(),
+                    category: category.into(),
+                    amount: amount()?,
+                },
+            ),
+            "Savings goal" => {
+                let history = next
+                    .goals
+                    .iter()
+                    .find(|g| g.id == form.id)
+                    .map_or_else(Vec::new, |g| g.contributions.clone());
+                put_record(
+                    &mut next.goals,
+                    |r| &r.id,
+                    Goal {
+                        id: form.id.clone(),
+                        name: name.into(),
+                        target: amount()?,
+                        date: form.get("date").into(),
+                        contributions: history,
+                    },
+                );
+            }
             "Contribution" => next
                 .goals
                 .iter_mut()
@@ -645,12 +1098,16 @@ impl App {
                     amount: amount()?,
                     date: date()?,
                 }),
-            "Project" => next.projects.push(Project {
-                id: form.id.clone(),
-                name: name.into(),
-                budget: amount()?,
-                note: form.get("note").into(),
-            }),
+            "Project" => put_record(
+                &mut next.projects,
+                |r| &r.id,
+                Project {
+                    id: form.id.clone(),
+                    name: name.into(),
+                    budget: amount()?,
+                    note: form.get("note").into(),
+                },
+            ),
             "Asset" => next.assets.push(Asset {
                 id: form.id.clone(),
                 name: name.into(),
@@ -686,15 +1143,39 @@ impl App {
                 contains: name.into(),
                 category: category.into(),
             }),
-            "Scenario" => next.scenarios.push(Scenario {
-                id: form.id.clone(),
-                name: name.into(),
-                changes: vec![ScenarioChange {
-                    date: date()?,
-                    amount: amount()?,
-                    name: form.get("note").into(),
-                }],
-            }),
+            "Scenario" => {
+                let date = date()?;
+                let amount = amount()?;
+                let kind = form.get("scenario kind");
+                if amount <= 0 {
+                    return fail("Enter a positive amount.");
+                }
+                let mut changes = vec![ScenarioChange {
+                    date,
+                    amount: if kind == "Extra income" {
+                        amount
+                    } else {
+                        -amount
+                    },
+                    name: name.into(),
+                }];
+                if kind == "Late paycheck" {
+                    let delayed = form.date("new date")?;
+                    if delayed <= date {
+                        return fail("The new payday must be after the original date.");
+                    }
+                    changes.push(ScenarioChange {
+                        date: delayed,
+                        amount,
+                        name: name.into(),
+                    });
+                }
+                next.scenarios.push(Scenario {
+                    id: form.id.clone(),
+                    name: name.into(),
+                    changes,
+                });
+            }
             "Reconcile" => {
                 let date = date()?;
                 next.reconciliations.push(Reconciliation {
@@ -707,6 +1188,9 @@ impl App {
             }
             "Month close" => {
                 let through = date()?;
+                if through > today() {
+                    return fail("Choose a closing date on or before today.");
+                }
                 let from = cycle_start(through, next.settings.start_day);
                 let totals = summarize(
                     &next,
@@ -723,7 +1207,7 @@ impl App {
                     income: totals.income,
                     expense: totals.expense,
                     net_worth: net_worth(&next, through),
-                    notes: form.get("note").into(),
+                    notes: close_notes(&form),
                     accounts: next
                         .accounts
                         .iter()
@@ -732,9 +1216,13 @@ impl App {
                 };
                 next.month_closes.push(snapshot);
             }
-            "Report" => {
+            "Report" | "Edit tile" => {
                 let tile = Tile {
-                    id: id(),
+                    id: if form.kind == "Edit tile" {
+                        form.id.clone()
+                    } else {
+                        id()
+                    },
                     title: name.into(),
                     chart: form.get("chart").into(),
                     measure: form.get("measure").into(),
@@ -743,7 +1231,11 @@ impl App {
                     width: form.get("width").parse().unwrap_or(1),
                 };
                 if let Some(report) = next.reports.iter_mut().find(|r| r.id == form.get("report")) {
-                    report.tiles.push(tile);
+                    if let Some(previous) = report.tiles.iter_mut().find(|t| t.id == tile.id) {
+                        *previous = tile;
+                    } else {
+                        report.tiles.push(tile);
+                    }
                 } else {
                     next.reports.push(Report {
                         id: form.id.clone(),
@@ -753,6 +1245,18 @@ impl App {
                     });
                     self.report = form.id.clone();
                 }
+            }
+            "Save view" => {
+                let mut report = next
+                    .reports
+                    .iter()
+                    .find(|r| r.id == self.report)
+                    .ok_or("Select a report first.")?
+                    .clone();
+                report.id = form.id.clone();
+                report.name = name.into();
+                report.filter = self.filter.clone();
+                next.reports.push(report);
             }
             "Map statement" => {
                 let Some(Pending::Csv(csv, _)) = &self.pending else {
@@ -771,24 +1275,30 @@ impl App {
                     day_first: form.get("day first") == "true",
                 };
                 let rows = statement_preview(&next, account, csv, &mapping)?;
-                self.pending = Some(Pending::Statement(rows));
+                let selected = rows
+                    .iter()
+                    .filter(|r| r.matches.is_empty() && !r.repeated_in_file)
+                    .map(|r| (r.row, r.suggestion.clone()))
+                    .collect();
+                self.pending = Some(Pending::Statement(rows, selected));
                 self.form = Some(Form::new("Import statement", account.into()));
                 return Ok(());
             }
             "Import statement" => {
-                let Some(Pending::Statement(rows)) = &self.pending else {
+                let Some(Pending::Statement(rows, selected)) = &self.pending else {
                     return fail("Preview a statement first.");
                 };
-                for row in rows
-                    .iter()
-                    .filter(|r| r.matches.is_empty() && !r.repeated_in_file)
-                {
+                if selected.is_empty() {
+                    return fail("Choose rows to import.");
+                }
+                for row in rows.iter().filter(|r| selected.contains_key(&r.row)) {
+                    let chosen = &selected[&row.row];
                     let category = if next
                         .categories
                         .iter()
-                        .any(|c| c.id == row.suggestion && !c.archived)
+                        .any(|c| c.id == *chosen && !c.archived)
                     {
-                        row.suggestion.clone()
+                        chosen.clone()
                     } else {
                         next.categories
                             .iter()
@@ -856,13 +1366,22 @@ impl App {
             _ => return fail("Unknown form."),
         }
         self.commit(next, "Saved.")?;
+        if form.kind == "Scenario" {
+            self.scenario = form.id;
+        } else if form.kind == "Save view" {
+            self.report = form.id;
+        }
         self.form = None;
         self.pending = None;
         Ok(())
     }
     fn write(&self, kind: &'static str) -> Result<Task<Message>> {
         let ledger = self.ledger.as_ref().ok_or("No ledger is open.")?.clone();
-        let filter = self.filter.clone();
+        let mut filter = self.filter.clone();
+        if self.page == Page::Transactions {
+            filter.search = self.search.clone();
+        }
+        let selection = self.selection.clone();
         let password = self
             .form
             .as_ref()
@@ -882,7 +1401,7 @@ impl App {
                 getrandom::fill(&mut entropy).map_err(stringify)?;
                 Ok(encode_backup(&ledger, &password, &entropy)?.into_bytes())
             }
-            "CSV" => csv_export(&ledger, &filter),
+            "CSV" => csv_export_selected(&ledger, &filter, selection.as_ref()),
             _ => serde_json::to_vec_pretty(&ledger).map_err(stringify),
         };
         Ok(Task::perform(
@@ -1035,7 +1554,57 @@ impl App {
                         .is_none_or(|ids| ids.contains(&e.id))
             })
             .collect();
-        rows.sort_by_key(|e| std::cmp::Reverse((e.date, e.created)));
+        let label = |id: &str| label_for(ledger, id).to_lowercase();
+        rows.sort_by(|a, b| {
+            let order = match self.order.0 {
+                "Description" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                "Account" => label(&a.account).cmp(&label(&b.account)),
+                "Category" => label(a.category.as_deref().unwrap_or_default())
+                    .cmp(&label(b.category.as_deref().unwrap_or_default())),
+                "Amount" => activity_amount(a).cmp(&activity_amount(b)),
+                _ => (a.date, a.created).cmp(&(b.date, b.created)),
+            }
+            .then_with(|| a.id.cmp(&b.id));
+            if self.order.1 {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        let optional = [
+            ("Date", 115),
+            ("Account", 140),
+            ("Category", 140),
+            ("Amount", 140),
+        ];
+        let mut columns = row![].spacing(12);
+        for (name, _) in optional {
+            columns = columns.push(
+                checkbox(name, self.columns.contains(name))
+                    .on_toggle(move |checked| Message::Column(name, checked)),
+            );
+        }
+        let heading = |name, width| {
+            let marker = if self.order.0 == name {
+                if self.order.1 {
+                    " ↓"
+                } else {
+                    " ↑"
+                }
+            } else {
+                ""
+            };
+            button(text(format!("{name}{marker}")))
+                .style(button::text)
+                .width(width)
+                .on_press(Message::Sort(name))
+        };
+        let mut header = row![heading("Description", Length::Fill)].spacing(10);
+        for (name, width) in optional {
+            if self.columns.contains(name) {
+                header = header.push(heading(name, Length::Fixed(width as f32)));
+            }
+        }
         let mut content = column![
             text("Activity").size(36),
             row![
@@ -1045,41 +1614,35 @@ impl App {
             .spacing(12),
             self.filters(ledger),
             text(format!("{} transactions", rows.len())).size(15),
-            row![
-                text("Date").width(115),
-                text("Description").width(Length::Fill),
-                text("Account").width(155),
-                text("Amount").width(150)
-            ]
-            .spacing(10),
+            columns,
+            header.push(Space::with_width(73)),
         ]
         .spacing(12);
-        for entry in rows.into_iter().take(500) {
-            let account = ledger
-                .accounts
-                .iter()
-                .find(|a| a.id == entry.account)
-                .map(|a| a.name.as_str())
-                .unwrap_or("");
+        for entry in rows {
+            let mut item = row![button(text(&entry.name))
+                .style(button::text)
+                .width(Length::Fill)
+                .on_press(Message::EditEntry(entry.id.clone()))]
+            .spacing(10);
+            for (name, width) in optional {
+                if !self.columns.contains(name) {
+                    continue;
+                }
+                let value = match name {
+                    "Date" => entry.date.to_string(),
+                    "Account" => label_for(ledger, &entry.account),
+                    "Category" => label_for(ledger, entry.category.as_deref().unwrap_or_default()),
+                    _ => self.money(activity_amount(entry)),
+                };
+                item = item.push(text(value).width(width));
+            }
             content = content.push(
-                row![
-                    text(entry.date.to_string()).width(115),
-                    button(text(&entry.name))
-                        .style(button::text)
-                        .width(Length::Fill)
-                        .on_press(Message::EditEntry(entry.id.clone())),
-                    text(account).width(155),
-                    text(self.money(if entry.kind == "expense" {
-                        -entry.amount
-                    } else {
-                        entry.amount
-                    }))
-                    .width(150),
+                item.push(
                     button("Remove")
                         .style(button::text)
-                        .on_press(Message::Delete("transactions", entry.id.clone()))
-                ]
-                .spacing(10)
+                        .width(73)
+                        .on_press(Message::Delete("transactions", entry.id.clone())),
+                )
                 .align_y(iced::Alignment::Center),
             );
         }
@@ -1099,11 +1662,24 @@ impl App {
         .spacing(16);
         for a in &ledger.accounts {
             let value = balance(ledger, &a.id, Some(today()));
+            let payment = if matches!(a.kind.as_str(), "card" | "loan") {
+                Element::from(
+                    button("Pay")
+                        .style(button::text)
+                        .on_press(Message::PayDebt(a.id.clone())),
+                )
+            } else {
+                Element::from(Space::with_width(37))
+            };
             content = content.push(
                 row![
                     text(&a.name).width(Length::Fill),
                     text(&a.kind).width(110),
                     text(self.money(value)).width(200),
+                    payment,
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditRecord("Account", a.id.clone())),
                     button("Remove")
                         .style(button::text)
                         .on_press(Message::Delete("accounts", a.id.clone()))
@@ -1165,7 +1741,19 @@ impl App {
             .spacing(10),
         ]
         .spacing(16);
-        let points = forecast(ledger, today(), ledger.scenarios.last());
+        let options = with_empty(
+            named_choices(&ledger.scenarios, |s| (&s.id, &s.name)),
+            "Baseline",
+        );
+        let selected = options.iter().find(|s| s.value == self.scenario).cloned();
+        content = content.push(pick_list(options, selected, |choice| {
+            Message::Scenario(choice.value)
+        }));
+        let points = forecast(
+            ledger,
+            today(),
+            ledger.scenarios.iter().find(|s| s.id == self.scenario),
+        );
         if let Some(low) = points.iter().min_by_key(|p| p.scenario) {
             content = content.push(
                 row![
@@ -1182,6 +1770,9 @@ impl App {
                     text(&bill.name).width(Length::Fill),
                     text(&bill.interval),
                     text(self.money(bill.amount)),
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditRecord("Schedule", bill.id.clone())),
                     button("Remove")
                         .style(button::text)
                         .on_press(Message::Delete("bills", bill.id.clone()))
@@ -1209,6 +1800,9 @@ impl App {
                         "{} left",
                         self.money(b.amount - summarize(ledger, &filter).expense)
                     )),
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditRecord("Budget", b.id.clone())),
                     button("Remove")
                         .style(button::text)
                         .on_press(Message::Delete("budgets", b.id.clone()))
@@ -1217,28 +1811,52 @@ impl App {
             );
         }
         for goal in &ledger.goals {
-            content = content.push(text(format!(
-                "{} · {} of {}",
-                goal.name,
-                self.money(goal.contributions.iter().map(|c| c.amount).sum()),
-                self.money(goal.target)
-            )));
+            content = content.push(
+                row![
+                    text(format!(
+                        "{} · {} of {}",
+                        goal.name,
+                        self.money(goal.contributions.iter().map(|c| c.amount).sum()),
+                        self.money(goal.target)
+                    ))
+                    .width(Length::Fill),
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditRecord("Savings goal", goal.id.clone())),
+                    button("Remove")
+                        .style(button::text)
+                        .on_press(Message::Delete("goals", goal.id.clone()))
+                ]
+                .spacing(12),
+            );
         }
         for project in &ledger.projects {
-            content = content.push(text(format!(
-                "{} · {} spent",
-                project.name,
-                self.money(
-                    summarize(
-                        ledger,
-                        &Filter {
-                            project: project.id.clone(),
-                            ..Filter::default()
-                        }
-                    )
-                    .expense
-                )
-            )));
+            content = content.push(
+                row![
+                    text(format!(
+                        "{} · {} spent",
+                        project.name,
+                        self.money(
+                            summarize(
+                                ledger,
+                                &Filter {
+                                    project: project.id.clone(),
+                                    ..Filter::default()
+                                }
+                            )
+                            .expense
+                        )
+                    ))
+                    .width(Length::Fill),
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditRecord("Project", project.id.clone())),
+                    button("Remove")
+                        .style(button::text)
+                        .on_press(Message::Delete("projects", project.id.clone()))
+                ]
+                .spacing(12),
+            );
         }
         content = content.push(text("Month-close snapshots").size(24));
         for close in &ledger.month_closes {
@@ -1270,7 +1888,7 @@ impl App {
             );
             items
         };
-        row![
+        let by_record = row![
             filter_choice(
                 "Account",
                 "account",
@@ -1290,7 +1908,18 @@ impl App {
                 &self.filter.project
             )
         ]
-        .spacing(10)
+        .spacing(10);
+        column![
+            by_record,
+            row![
+                text_input("From (YYYY-MM-DD)", &self.dates[0])
+                    .on_input(|date| Message::Filter("from", date)),
+                text_input("Through (YYYY-MM-DD)", &self.dates[1])
+                    .on_input(|date| Message::Filter("through", date))
+            ]
+            .spacing(10)
+        ]
+        .spacing(8)
         .into()
     }
     fn reports<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
@@ -1312,7 +1941,11 @@ impl App {
             tabs,
             report_list,
             self.filters(ledger),
-            button("Add report tile").on_press(Message::New("Report"))
+            row![
+                button("Add report tile").on_press(Message::New("Report")),
+                button("Export filtered CSV").on_press(Message::Write("CSV"))
+            ]
+            .spacing(10)
         ]
         .spacing(14);
         let tile = |title: &str,
@@ -1325,6 +1958,81 @@ impl App {
             let mut widget = iced::widget::column![text(title.to_owned()).size(22)].spacing(6);
             match report(ledger, filter, measure, group, column, today()) {
                 Ok(cells) => {
+                    if cells.is_empty() {
+                        widget = widget.push(text("No records match this view."));
+                    }
+                    if chart == "metric" {
+                        widget = widget
+                            .push(text(self.money(cells.iter().map(|c| c.amount).sum())).size(28));
+                        return container(widget).padding(14).width(Length::Fill).into();
+                    }
+                    if !ledger.settings.hide
+                        && matches!(chart, "line" | "bar" | "donut" | "stacked bar")
+                        && !cells.is_empty()
+                    {
+                        widget = widget.push(
+                            iced::widget::canvas(chart::Chart {
+                                kind: chart.into(),
+                                cells: cells.clone(),
+                            })
+                            .height(170)
+                            .width(Length::Fill),
+                        );
+                    }
+                    if chart == "pivot" && cells.iter().any(|c| !c.column.is_empty()) {
+                        let columns: BTreeSet<_> = cells.iter().map(|c| c.column.clone()).collect();
+                        let names: BTreeSet<_> = cells.iter().map(|c| c.row.clone()).collect();
+                        let mut header = row![text("Group").width(135)].spacing(8);
+                        for col in &columns {
+                            header = header.push(text(label_for(ledger, col)).width(110));
+                        }
+                        widget = widget.push(header.push(text("Total")));
+                        for name in names {
+                            let mut pivot =
+                                row![text(label_for(ledger, &name)).width(135)].spacing(8);
+                            let mut total = 0;
+                            for col in &columns {
+                                if let Some(cell) =
+                                    cells.iter().find(|c| c.row == name && c.column == *col)
+                                {
+                                    total += cell.amount;
+                                    pivot = pivot.push(
+                                        button(text(self.money(cell.amount)))
+                                            .style(button::text)
+                                            .width(110)
+                                            .on_press(Message::Drill(cell.ids.clone())),
+                                    );
+                                } else {
+                                    pivot = pivot.push(text("—").width(110));
+                                }
+                            }
+                            widget = widget.push(pivot.push(text(self.money(total))));
+                        }
+                        let mut footer = row![text("Total").width(135)].spacing(8);
+                        for col in &columns {
+                            footer = footer.push(
+                                text(
+                                    self.money(
+                                        cells
+                                            .iter()
+                                            .filter(|c| c.column == *col)
+                                            .map(|c| c.amount)
+                                            .sum(),
+                                    ),
+                                )
+                                .width(110),
+                            );
+                        }
+                        widget = widget.push(
+                            footer.push(text(self.money(cells.iter().map(|c| c.amount).sum()))),
+                        );
+                        return container(scrollable(widget).direction(
+                            scrollable::Direction::Horizontal(scrollable::Scrollbar::new()),
+                        ))
+                        .padding(14)
+                        .width(Length::Fill)
+                        .into();
+                    }
                     let max = cells
                         .iter()
                         .map(|c| c.amount.unsigned_abs())
@@ -1368,15 +2076,49 @@ impl App {
             container(widget).padding(14).width(Length::Fill).into()
         };
         if let Some(saved) = ledger.reports.iter().find(|r| r.id == self.report) {
+            content =
+                content.push(button("Save filtered view").on_press(Message::New("Save view")));
+            let mut half = None;
             for t in &saved.tiles {
-                content = content.push(tile(
-                    &t.title,
-                    &t.measure,
-                    &t.group,
-                    &t.column,
-                    &t.chart,
-                    &saved.filter,
-                ));
+                let card = column![
+                    row![
+                        button("Edit")
+                            .style(button::text)
+                            .on_press(Message::EditTile(t.id.clone())),
+                        button("Move up")
+                            .style(button::text)
+                            .on_press(Message::MoveTile(t.id.clone(), -1)),
+                        button("Move down")
+                            .style(button::text)
+                            .on_press(Message::MoveTile(t.id.clone(), 1)),
+                        button("Remove")
+                            .style(button::text)
+                            .on_press(Message::RemoveTile(t.id.clone()))
+                    ]
+                    .spacing(6),
+                    tile(
+                        &t.title,
+                        &t.measure,
+                        &t.group,
+                        &t.column,
+                        &t.chart,
+                        &self.filter,
+                    )
+                ]
+                .width(Length::Fill);
+                if t.width == 2 {
+                    if let Some(first) = half.take() {
+                        content = content.push(first);
+                    }
+                    content = content.push(card);
+                } else if let Some(first) = half.take() {
+                    content = content.push(row![first, card].spacing(12));
+                } else {
+                    half = Some(card);
+                }
+            }
+            if let Some(card) = half {
+                content = content.push(card);
             }
         } else {
             let (title, measure, group) = builtins
@@ -1384,12 +2126,18 @@ impl App {
                 .find(|(title, _, _)| *title == self.report)
                 .copied()
                 .unwrap_or(builtins[0]);
-            content = content.push(tile(title, measure, group, "", "bar", &self.filter));
+            let chart = match measure {
+                "cash flow" | "net worth" => "line",
+                "spending" => "donut",
+                "debt" => "table",
+                _ => "bar",
+            };
+            content = content.push(tile(title, measure, group, "", chart, &self.filter));
         }
         content.into()
     }
     fn data<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
-        column![
+        let mut view = column![
             text("Settings").size(36),
             text("Data and backups").size(24),
             row![
@@ -1414,9 +2162,50 @@ impl App {
                 button("Add category").on_press(Message::New("Category"))
             ]
             .spacing(14),
+            row![
+                text(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                button("Check for updates").on_press(Message::OpenReleases)
+            ]
+            .spacing(12),
+            text("Published by CipherVaults. Credits to Mohamed Sayed."),
+            text("Favorites").size(24),
         ]
-        .spacing(16)
-        .into()
+        .spacing(16);
+        for favorite in &ledger.favorites {
+            view = view.push(
+                row![
+                    button(text(&favorite.name)).on_press(Message::Favorite(favorite.id.clone())),
+                    button("Remove")
+                        .style(button::text)
+                        .on_press(Message::Delete("favorites", favorite.id.clone()))
+                ]
+                .spacing(12),
+            );
+        }
+        view = view.push(text("Categories").size(24));
+        for category in &ledger.categories {
+            view = view.push(
+                row![
+                    text(if category.archived {
+                        format!("{} · Archived", category.name)
+                    } else {
+                        category.name.clone()
+                    })
+                    .width(Length::Fill),
+                    button("Edit")
+                        .style(button::text)
+                        .on_press(Message::EditCategory(category.id.clone())),
+                    button("Move up")
+                        .style(button::text)
+                        .on_press(Message::MoveCategory(category.id.clone(), -1)),
+                    button("Move down")
+                        .style(button::text)
+                        .on_press(Message::MoveCategory(category.id.clone(), 1))
+                ]
+                .spacing(12),
+            );
+        }
+        view.into()
     }
     fn form_view<'a>(&'a self, ledger: &'a Ledger, form: &'a Form) -> Element<'a, Message> {
         let mut content = iced::widget::column![text(form.kind).size(32)]
@@ -1426,15 +2215,26 @@ impl App {
         let picker = |field, caption, options| select_ui(form, field, caption, options);
         let accounts = || account_choices(ledger);
         let categories = || {
-            category_choices(ledger)
-                .into_iter()
-                .filter(|c| {
-                    form.get("search category").is_empty()
-                        || c.label
-                            .to_lowercase()
-                            .contains(&form.get("search category").to_lowercase())
-                })
-                .collect()
+            named_choices(
+                &ledger
+                    .categories
+                    .iter()
+                    .filter(|c| {
+                        !c.archived
+                            || c.id == form.get("category")
+                            || form.parts.iter().any(|p| p.0 == c.id)
+                    })
+                    .collect::<Vec<_>>(),
+                |c| (&c.id, &c.name),
+            )
+            .into_iter()
+            .filter(|c| {
+                form.get("search category").is_empty()
+                    || c.label
+                        .to_lowercase()
+                        .contains(&form.get("search category").to_lowercase())
+            })
+            .collect()
         };
         let value = || input("amount", "Amount");
         let date = || input("date", "Date (YYYY-MM-DD)");
@@ -1449,92 +2249,440 @@ impl App {
                 choices(&["weekly", "biweekly", "monthly", "quarterly", "yearly"]),
             )
         };
-        content=match form.kind {
+        content = match form.kind {
             "Entry" => {
-                let mut kinds=choices(&["expense","income","transfer","refund"]);
-                if form.get("type")=="refund" {kinds.swap(0,3);}
-                content=content.push(picker("type","Entry type",kinds)).push(row![value(),picker("currency","Currency",choices(&[&ledger.settings.currency,"USD","EGP"]))].spacing(12));
-                if form.get("currency")!=ledger.settings.currency && form.get("type")!="refund" {
-                    content=content.push(input("rate","Exchange rate in ledger currency"));
-                    if let Ok(amount)=form.amount("amount") {if let Ok(rate)=form.get("rate").parse() {if let Ok(total)=convert(amount,rate) {
-                        content=content.push(text(format!("Ledger amount {}",self.money(total))));
-                    }}}
+                let mut kinds = choices(&["expense", "income", "transfer", "refund"]);
+                if form.get("type") == "refund" {
+                    kinds.swap(0, 3);
                 }
-                content=content.push(row![account(),date()].spacing(12)).push(name());
-                match form.get("type") {
-                    "transfer"=>content=content.push(picker("to","To account",accounts().into_iter().filter(|a|a.value!=form.get("account")).collect())),
-                    "refund"=>content=content.push(picker("original","Original expense",named_choices(
-                        &ledger.transactions.iter().filter(|e|e.kind=="expense").collect::<Vec<_>>(),|e|(&e.id,&e.name)))),
-                    _=>{
-                        content=content.push(row![input("search category","Find a category"),category()].spacing(12))
-                            .push(picker("project","Project",with_empty(named_choices(&ledger.projects,|p|(&p.id,&p.name)),"None")));
-                        if form.get("type")=="expense" {
-                            content=content.push(row![input("split amount","Optional first split amount"),picker("second category","Second split category",category_choices(ledger))].spacing(12));
+                content = content.push(picker("type", "Entry type", kinds)).push(
+                    row![
+                        value(),
+                        picker("currency", "Currency", choices(&["EGP", "USD"]))
+                    ]
+                    .spacing(12),
+                );
+                if !ledger.favorites.is_empty()
+                    && !ledger.transactions.iter().any(|t| t.id == form.id)
+                {
+                    content = content.push(
+                        pick_list(
+                            named_choices(&ledger.favorites, |f| (&f.id, &f.name)),
+                            None::<Choice>,
+                            |choice| Message::Favorite(choice.value),
+                        )
+                        .placeholder("Use a favorite"),
+                    );
+                }
+                if form.get("currency") != ledger.settings.currency && form.get("type") != "refund"
+                {
+                    content = content.push(input("rate", "Exchange rate in ledger currency"));
+                    if let Ok(amount) = form.amount("amount") {
+                        if let Ok(rate) = form.get("rate").parse() {
+                            if let Ok(total) = convert(amount, rate) {
+                                content = content
+                                    .push(text(format!("Ledger amount {}", self.money(total))));
+                            }
                         }
                     }
                 }
-                content.push(note()).push(checkbox("Save as favorite",form.get("favorite")=="true").on_toggle(|value|Message::FormField("favorite",value.to_string())))
+                content = content
+                    .push(row![account(), date()].spacing(12))
+                    .push(name());
+                match form.get("type") {
+                    "transfer" => {
+                        content = content.push(picker(
+                            "to",
+                            "To account",
+                            accounts()
+                                .into_iter()
+                                .filter(|a| a.value != form.get("account"))
+                                .collect(),
+                        ))
+                    }
+                    "refund" => {
+                        content = content.push(picker(
+                            "original",
+                            "Original expense",
+                            named_choices(
+                                &ledger
+                                    .transactions
+                                    .iter()
+                                    .filter(|e| e.kind == "expense")
+                                    .collect::<Vec<_>>(),
+                                |e| (&e.id, &e.name),
+                            ),
+                        ))
+                    }
+                    _ => {
+                        content = content
+                            .push(
+                                row![
+                                    input("search category", "Find a category"),
+                                    category(),
+                                    button("New category").on_press(Message::NewEntryCategory)
+                                ]
+                                .spacing(12),
+                            )
+                            .push(picker(
+                                "project",
+                                "Project",
+                                with_empty(
+                                    named_choices(&ledger.projects, |p| (&p.id, &p.name)),
+                                    "None",
+                                ),
+                            ));
+                        if form.get("type") == "expense" {
+                            for (i, (category, amount)) in form.parts.iter().enumerate() {
+                                let options = categories();
+                                let selected = options
+                                    .iter()
+                                    .find(|choice| choice.value == *category)
+                                    .cloned();
+                                content = content.push(
+                                    row![
+                                        pick_list(options, selected, move |c| {
+                                            Message::SplitCategory(i, c.value)
+                                        })
+                                        .placeholder("Split category")
+                                        .width(Length::Fill),
+                                        text_input("Split amount", amount).on_input(
+                                            move |amount| Message::SplitAmount(i, amount)
+                                        ),
+                                        button("Remove split").on_press(Message::RemoveSplit(i))
+                                    ]
+                                    .spacing(8),
+                                );
+                            }
+                            content = content.push(
+                                button(if form.parts.is_empty() {
+                                    "Split expense"
+                                } else {
+                                    "Add split"
+                                })
+                                .on_press(Message::Split),
+                            );
+                        }
+                    }
+                }
+                content.push(note()).push(
+                    checkbox("Save as favorite", form.get("favorite") == "true")
+                        .on_toggle(|value| Message::FormField("favorite", value.to_string())),
+                )
             }
-            "Account"=>content.push(name()).push(picker("type","Account type",choices(&["cash","checking","savings","card","loan"]))).push(input("amount","Opening balance or amount owed")),
-            "Category"=>content.push(name()).push(picker("type","Category type",choices(&["expense","income"]))),
-            "Schedule"=>content.push(name()).push(row![picker("type","Type",choices(&["bill","subscription","paycheck"])),interval()].spacing(12)).push(row![value(),date(),account(),category()].spacing(12)),
-            "Confirm schedule"=>content.push(picker("bill","Schedule",named_choices(&ledger.bills,|b|(&b.id,&b.name)))).push(date()).push(input("paid date","Paid date (YYYY-MM-DD)")).push(value()),
-            "Budget"=>content.push(picker("category","Budget category",with_empty(category_choices(ledger),"Overall spending"))).push(value()),
-            "Savings goal"=>content.push(name()).push(value()).push(date()),
-            "Contribution"=>content.push(picker("goal","Savings goal",named_choices(&ledger.goals,|g|(&g.id,&g.name)))).push(value()).push(date()),
-            "Project"=>content.push(name()).push(input("amount","Budget")).push(note()),
-            "Asset"=>content.push(name()).push(value()).push(date()),
-            "Valuation"=>content.push(picker("asset","Asset",named_choices(&ledger.assets,|a|(&a.id,&a.name)))).push(value()).push(date()),
-            "Debt plan"=>content.push(name()).push(row![picker("account","Debt account",named_choices(&ledger.accounts.iter().filter(|a|matches!(a.kind.as_str(),"card"|"loan")).collect::<Vec<_>>(),|a|(&a.id,&a.name))),
-                picker("from","Payment account",named_choices(&ledger.accounts.iter().filter(|a|matches!(a.kind.as_str(),"cash"|"checking"|"savings")).collect::<Vec<_>>(),|a|(&a.id,&a.name)))].spacing(12))
-                .push(row![value(),date(),interval()].spacing(12)),
-            "Scenario"=>content.push(name()).push(input("amount","Change to cash (negative for spending)")).push(date()).push(input("note","What changes?")),
-            "Reconcile"=>content.push(account()).push(date()).push(input("amount","Statement closing balance")).push(text("Enter a negative balance for debt owed.")),
-            "Month close"=>content.push(date()).push(note()).push(text("Review account balances, unpaid schedules and any unreconciled activity before closing.")),
-            "Import rule"=>content.push(input("name","Description contains")).push(category()),
-            "Report"=>content.push(name()).push(picker("report","Add to report",with_empty(named_choices(&ledger.reports,|r|(&r.id,&r.name)),"New report"))).push(row![picker("chart","Chart or table",choices(CHARTS)),picker("measure","Measure",choices(MEASURES))].spacing(12))
-                .push(row![picker("group","Rows",choices(GROUPS)),picker("column","Columns",choices(GROUPS)),picker("width","Tile width",choices(&["1","2"]))].spacing(12)),
-            "Encrypted backup"=>content.push(password_ui(form,"password","Backup password")).push(password_ui(form,"confirm","Repeat password")),
-            "Restore backup"|"Merge backup"=>content.push(password_ui(form,"password","Backup password, if encrypted")),
+            "Account" => content
+                .push(name())
+                .push(picker(
+                    "type",
+                    "Account type",
+                    choices(&["cash", "checking", "savings", "card", "loan"]),
+                ))
+                .push(input("amount", "Opening balance or amount owed")),
+            "Category" => {
+                content = content.push(name());
+                if ledger
+                    .categories
+                    .iter()
+                    .any(|category| category.id == form.id)
+                {
+                    content.push(
+                        checkbox("Archived", form.get("archived") == "true")
+                            .on_toggle(|value| Message::FormField("archived", value.to_string())),
+                    )
+                } else {
+                    content.push(picker(
+                        "type",
+                        "Category type",
+                        choices(&["expense", "income"]),
+                    ))
+                }
+            }
+            "Schedule" => content
+                .push(name())
+                .push(
+                    row![
+                        picker(
+                            "type",
+                            "Type",
+                            choices(&["bill", "subscription", "paycheck"])
+                        ),
+                        interval()
+                    ]
+                    .spacing(12),
+                )
+                .push(row![value(), date(), account(), category()].spacing(12)),
+            "Confirm schedule" => content
+                .push(picker(
+                    "bill",
+                    "Schedule",
+                    named_choices(&ledger.bills, |b| (&b.id, &b.name)),
+                ))
+                .push(date())
+                .push(input("paid date", "Paid date (YYYY-MM-DD)"))
+                .push(value()),
+            "Budget" => content
+                .push(picker(
+                    "category",
+                    "Budget category",
+                    with_empty(category_choices(ledger), "Overall spending"),
+                ))
+                .push(value()),
+            "Savings goal" => content.push(name()).push(value()).push(date()),
+            "Contribution" => content
+                .push(picker(
+                    "goal",
+                    "Savings goal",
+                    named_choices(&ledger.goals, |g| (&g.id, &g.name)),
+                ))
+                .push(value())
+                .push(date()),
+            "Project" => content
+                .push(name())
+                .push(input("amount", "Budget"))
+                .push(note()),
+            "Asset" => content.push(name()).push(value()).push(date()),
+            "Valuation" => content
+                .push(picker(
+                    "asset",
+                    "Asset",
+                    named_choices(&ledger.assets, |a| (&a.id, &a.name)),
+                ))
+                .push(value())
+                .push(date()),
+            "Debt plan" => content
+                .push(name())
+                .push(
+                    row![
+                        picker(
+                            "account",
+                            "Debt account",
+                            named_choices(
+                                &ledger
+                                    .accounts
+                                    .iter()
+                                    .filter(|a| matches!(a.kind.as_str(), "card" | "loan"))
+                                    .collect::<Vec<_>>(),
+                                |a| (&a.id, &a.name)
+                            )
+                        ),
+                        picker(
+                            "from",
+                            "Payment account",
+                            named_choices(
+                                &ledger
+                                    .accounts
+                                    .iter()
+                                    .filter(|a| matches!(
+                                        a.kind.as_str(),
+                                        "cash" | "checking" | "savings"
+                                    ))
+                                    .collect::<Vec<_>>(),
+                                |a| (&a.id, &a.name)
+                            )
+                        )
+                    ]
+                    .spacing(12),
+                )
+                .push(row![value(), date(), interval()].spacing(12)),
+            "Scenario" => {
+                content = content
+                    .push(name())
+                    .push(picker(
+                        "scenario kind",
+                        "Change",
+                        choices(&[
+                            "Purchase",
+                            "Late paycheck",
+                            "Extra debt payment",
+                            "Extra income",
+                        ]),
+                    ))
+                    .push(value())
+                    .push(date());
+                if form.get("scenario kind") == "Late paycheck" {
+                    content = content.push(input("new date", "New payday (YYYY-MM-DD)"));
+                }
+                content
+            }
+            "Reconcile" => content
+                .push(account())
+                .push(date())
+                .push(input("amount", "Statement closing balance"))
+                .push(text("Enter a negative balance for debt owed.")),
+            "Month close" => {
+                content = content.push(date()).push(note());
+                for (field, label) in CLOSE_CHECKS {
+                    content =
+                        content.push(checkbox(label, form.get(field) == "true").on_toggle(
+                            move |checked| Message::FormField(field, checked.to_string()),
+                        ));
+                }
+                content
+            }
+            "Import rule" => content
+                .push(input("name", "Description contains"))
+                .push(category()),
+            "Report" | "Edit tile" => {
+                content = content.push(name());
+                if form.kind == "Report" {
+                    content = content.push(picker(
+                        "report",
+                        "Add to report",
+                        with_empty(
+                            named_choices(&ledger.reports, |r| (&r.id, &r.name)),
+                            "New report",
+                        ),
+                    ));
+                }
+                content
+                    .push(
+                        row![
+                            picker("chart", "Chart or table", choices(CHARTS)),
+                            picker("measure", "Measure", choices(MEASURES))
+                        ]
+                        .spacing(12),
+                    )
+                    .push(
+                        row![
+                            picker("group", "Rows", choices(GROUPS)),
+                            picker("column", "Columns", choices(GROUPS)),
+                            picker("width", "Tile width", choices(&["1", "2"]))
+                        ]
+                        .spacing(12),
+                    )
+            }
+            "Save view" => content.push(name()),
+            "Encrypted backup" => content
+                .push(password_ui(form, "password", "Backup password"))
+                .push(password_ui(form, "confirm", "Repeat password")),
+            "Restore backup" | "Merge backup" => content.push(password_ui(
+                form,
+                "password",
+                "Backup password, if encrypted",
+            )),
             "Confirm restore" => {
-                let count=if let Some(Pending::Merge(incoming,_))=&self.pending {incoming.transactions.len()} else {0};
-                content.push(text(format!("Replace this ledger with the backup containing {count} transactions?")))
+                let count = if let Some(Pending::Merge(incoming, _)) = &self.pending {
+                    incoming.transactions.len()
+                } else {
+                    0
+                };
+                content.push(text(format!(
+                    "Replace this ledger with the backup containing {count} transactions?"
+                )))
             }
             "Confirm merge" => {
-                if let Some(Pending::Merge(incoming,choices))=&self.pending {
-                    if let Ok(preview)=preview_merge(ledger,incoming) {
-                        content=content.push(text(format!("{} additions · {} conflicts",preview.additions,preview.conflicts.len())));
-                        for (i,conflict) in preview.conflicts.iter().enumerate() {
-                            content=content.push(text(format!("{} · {}",conflict.section,conflict.id))).push(row![
-                                button(text(format!("Keep local · {}",record_name(&conflict.local)))).style(if choices[i]==Some(false) {button::primary}else{button::secondary}).on_press(Message::MergeChoice(i,false)),
-                                button(text(format!("Use file · {}",record_name(&conflict.incoming)))).style(if choices[i]==Some(true) {button::primary}else{button::secondary}).on_press(Message::MergeChoice(i,true)),
-                            ].spacing(10));
+                if let Some(Pending::Merge(incoming, choices)) = &self.pending {
+                    if let Ok(preview) = preview_merge(ledger, incoming) {
+                        content = content.push(text(format!(
+                            "{} additions · {} conflicts",
+                            preview.additions,
+                            preview.conflicts.len()
+                        )));
+                        for (i, conflict) in preview.conflicts.iter().enumerate() {
+                            content = content
+                                .push(text(format!("{} · {}", conflict.section, conflict.id)))
+                                .push(
+                                    row![
+                                        button(text(format!(
+                                            "Keep local · {}",
+                                            record_name(&conflict.local)
+                                        )))
+                                        .style(if choices[i] == Some(false) {
+                                            button::primary
+                                        } else {
+                                            button::secondary
+                                        })
+                                        .on_press(Message::MergeChoice(i, false)),
+                                        button(text(format!(
+                                            "Use file · {}",
+                                            record_name(&conflict.incoming)
+                                        )))
+                                        .style(if choices[i] == Some(true) {
+                                            button::primary
+                                        } else {
+                                            button::secondary
+                                        })
+                                        .on_press(Message::MergeChoice(i, true)),
+                                    ]
+                                    .spacing(10),
+                                );
                         }
                     }
                 }
                 content
             }
             "Map statement" => {
-                let headers=if let Some(Pending::Csv(_,headers))=&self.pending {headers.iter().enumerate().map(|(n,h)|Choice{value:n.to_string(),label:h.clone()}).collect::<Vec<_>>()}else{vec![]};
-                content.push(account()).push(row![picker("date column","Date column",headers.clone()),picker("description column","Description column",headers.clone()),picker("amount column","Amount column",headers)].spacing(12))
-                    .push(checkbox("Day before month",form.get("day first")=="true").on_toggle(|v|Message::FormField("day first",v.to_string())))
-                    .push(checkbox("Reverse statement signs",form.get("invert")=="true").on_toggle(|v|Message::FormField("invert",v.to_string())))
+                let headers = if let Some(Pending::Csv(_, headers)) = &self.pending {
+                    headers
+                        .iter()
+                        .enumerate()
+                        .map(|(n, h)| Choice {
+                            value: n.to_string(),
+                            label: h.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![]
+                };
+                content
+                    .push(account())
+                    .push(
+                        row![
+                            picker("date column", "Date column", headers.clone()),
+                            picker("description column", "Description column", headers.clone()),
+                            picker("amount column", "Amount column", headers)
+                        ]
+                        .spacing(12),
+                    )
+                    .push(
+                        checkbox("Day before month", form.get("day first") == "true")
+                            .on_toggle(|v| Message::FormField("day first", v.to_string())),
+                    )
+                    .push(
+                        checkbox("Reverse statement signs", form.get("invert") == "true")
+                            .on_toggle(|v| Message::FormField("invert", v.to_string())),
+                    )
             }
             "Import statement" => {
-                if let Some(Pending::Statement(rows))=&self.pending {
-                    for row in rows.iter().take(300) {
-                        content=content.push(text(format!("{} · {} · {} · {}",row.date,row.name,self.money(row.amount),
-                            if row.matches.is_empty() && !row.repeated_in_file {label_for(ledger,&row.suggestion)} else {"Possible duplicate, skipped".into()})));
+                if let Some(Pending::Statement(rows, selected)) = &self.pending {
+                    for entry in rows {
+                        let index = entry.row;
+                        let duplicate = !entry.matches.is_empty() || entry.repeated_in_file;
+                        let label = format!(
+                            "{} · {} · {}{}",
+                            entry.date,
+                            entry.name,
+                            self.money(entry.amount),
+                            if duplicate {
+                                " · Possible duplicate"
+                            } else {
+                                ""
+                            }
+                        );
+                        content = content
+                            .push(checkbox(label, selected.contains_key(&index)).on_toggle(
+                                move |checked| Message::SelectStatement(index, checked),
+                            ));
+                        if let Some(value) = selected.get(&index) {
+                            let options = category_choices(ledger);
+                            let choice = options.iter().find(|c| c.value == *value).cloned();
+                            content = content.push(
+                                pick_list(options, choice, move |c| {
+                                    Message::ClassifyStatement(index, c.value)
+                                })
+                                .placeholder("Choose a category or use the default"),
+                            );
+                        }
                     }
                 }
                 content
             }
-            _=>content,
+            _ => content,
         };
         let (action, label) = match form.kind {
             "Encrypted backup" => (Message::Write("Encrypted backup"), "Download encrypted"),
             "Map statement" => (Message::Save, "Review statement"),
-            "Import statement" => (Message::Save, "Import new rows"),
+            "Import statement" => (Message::Save, "Import selected rows"),
             "Restore backup" | "Merge backup" => (Message::Save, "Review backup"),
             _ => (Message::Save, "Save"),
         };
@@ -1547,6 +2695,14 @@ impl App {
                 .spacing(12),
             )
             .into()
+    }
+}
+
+fn put_record<T>(records: &mut Vec<T>, key: impl Fn(&T) -> &str, value: T) {
+    if let Some(record) = records.iter_mut().find(|row| key(row) == key(&value)) {
+        *record = value;
+    } else {
+        records.push(value);
     }
 }
 

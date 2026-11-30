@@ -56,3 +56,29 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+
+    #[test]
+    fn stale_instance_cannot_overwrite_a_saved_ledger() {
+        let path =
+            std::env::temp_dir().join(format!("mizan-test-{}.sqlite3", uuid::Uuid::new_v4()));
+        {
+            let (mut writer, mut ledger) = Store::at(path.clone()).unwrap();
+            let (mut stale, mut stale_ledger) = Store::at(path.clone()).unwrap();
+            ledger
+                .notes
+                .insert("2026-11".into(), "Saved version".into());
+            writer.save(&ledger).unwrap();
+            stale_ledger
+                .notes
+                .insert("2026-11".into(), "Old version".into());
+            assert!(stale.save(&stale_ledger).is_err());
+            let (_, reopened) = Store::at(path.clone()).unwrap();
+            assert_eq!(reopened, ledger);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}

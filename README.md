@@ -1,16 +1,16 @@
 # Mizan
 
-**[Open Mizan on GitHub Pages](https://abysswatcher2.github.io/Mizan/)**
+**[Open the web app](https://abysswatcher2.github.io/Mizan/)** · **[Windows downloads](https://github.com/AbyssWatcher2/Mizan/releases)**
 
-Mizan is a local-first personal finance web app. Log expenses and income by hand, track your account balances, and see what you have left in your budget. Your ledger stays in your browser on your device.
+Mizan is a local-first personal finance app. Log expenses and income by hand, track your account balances, and see how your budget and net worth change over time. Published by **CipherVaults**. Credits to **Mohamed Sayed**.
 
-## Windows and web for v1.0
+## Windows, iPhone, and Android
 
 Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same financial engine through WebAssembly and saves your ledger in IndexedDB. Both apps run locally and support the same encrypted ledger backups.
 
-- **Windows** — Install with `Mizan-Setup.exe` from [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases). Windows stores the ledger separately in `%LOCALAPPDATA%\Mizan`, so installer upgrades keep the database.
-- **Web and phones** — Open Mizan on GitHub Pages. Existing browser ledgers migrate into the new store and retain their original recovery data.
-- **Move between devices** — Use a complete backup to replace a ledger, or **Merge backup** to review additions and choose which version to keep for conflicting records.
+- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
+- Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
+- Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
 
 ## Get started
 
@@ -36,19 +36,19 @@ New ledgers use **EGP**. Choose **EGP** or **USD** when logging an entry. For a 
 ## Screenshots
 
 <p>
-  <img src="docs/screenshots/mobile-overview-egp.png" width="290" alt="Mizan overview on a phone">
+  <img src="docs/screenshots/mobile-planning-egp.png" width="290" alt="Planning workspace and 90-day cash forecast on a phone">
   <img src="docs/screenshots/mobile-usd-entry.png" width="290" alt="Dark-mode USD expense entry with the EGP exchange rate and Education category">
 </p>
 
-![Mizan's budget screen showing remaining spending limits for the overall budget and individual categories](docs/screenshots/desktop-budgets-egp.png)
+![Mizan Reports showing spending by category and filters for dates, account, category, and project](docs/screenshots/desktop-reports-egp.png)
 
 Screenshots show the sample ledger. The USD entry uses an illustrative exchange rate.
 
 ## Reports and planning
 
-Use **Reports** to filter dashboards by date, account, category, and project. Drill into a chart or pivot result to see the matching entries. Save a report with your own tiles and filters, or export the current selection as CSV.
+Use **Reports** to filter dashboards by date, account, category, and project. Create line, bar, stacked bar, and donut charts, or choose tables and pivots. Drill into results to see matching entries. Arrange your tiles, save filtered views, or export the current selection as CSV.
 
-Use **Planning workspace** to record asset values and debt payments, reconcile statements, and compare a what-if scenario with the 90-day cash forecast. Saved month-close snapshots export to PDF and Excel. CSV statement import previews potential duplicates and applies category suggestions from your rules.
+Use **Planning workspace** on the web or **Plan** and **Accounts** on Windows to record asset values and debt payments, reconcile statements, and compare a purchase, late payday, or extra debt payment with the 90-day cash forecast. Saved month-close snapshots export to PDF and Excel. CSV statement import lets you map columns, review possible duplicates, and apply category suggestions from your rules.
 
 ## Run locally
 
@@ -72,7 +72,7 @@ Open the live app online once so it can prepare for offline use. Mizan checks fo
 
 ## Data and backups
 
-Your personal ledger is stored in the current browser on the current device. Mizan runs without sign-in, bank connections, or external assets. Use **Settings → Data & backups** to export a CSV, download a password-encrypted or unencrypted JSON backup, or restore your ledger on another device. Keep the backup password separately. Anyone with an unencrypted backup or CSV can read it. Ledger data on the current device is stored in the browser as plaintext.
+Mizan runs without sign-in or bank connections. Ledger data in the browser and Windows database is stored as plaintext on its device. Use **Settings** to save a password-encrypted backup before moving devices, clearing browser data, or uninstalling. Keep the backup password separately. Anyone with an unencrypted backup or CSV can read it.
 
 ## How amounts are counted
 
@@ -93,4 +93,4 @@ npm test
 
 Run the native desktop app with `cargo run --locked -p mizan`. On Windows, build the release binary with `cargo build --release --locked -p mizan` and run NSIS against `packaging/installer.nsi` from the packaging directory.
 
-GitHub Actions builds the Windows installer and checks installation and upgrade using a test ledger. The Pages workflow builds the shared WebAssembly engine, runs the tests, and publishes the static assets. Each deployment uses its commit SHA to version the offline cache.
+GitHub Actions builds the Windows installer and checks installation and upgrade using a test ledger. The Pages workflow builds the shared WebAssembly engine and tests the PWA in Chromium and WebKit before publishing the static assets. Each deployment uses its commit SHA to version the offline cache.

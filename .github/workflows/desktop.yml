@@ -50,6 +50,8 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "Installed Mizan failed its $mode smoke test." }
           }
           Install-Mizan
+          $publisher = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan').Publisher
+          if ($publisher -ne 'CipherVaults') { throw 'Mizan publisher metadata is missing.' }
           Test-Mizan 'create'
           Install-Mizan
           Test-Mizan 'verify'
