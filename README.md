@@ -2,7 +2,7 @@
 
 **[Open the web app](https://abysswatcher2.github.io/Mizan/)** · **[Windows downloads](https://github.com/AbyssWatcher2/Mizan/releases)**
 
-Mizan is a local-first personal finance app. Log expenses and income by hand, track your account balances, and see how your budget and net worth change over time. Published by **CipherVaults**. Credits to **Mohamed Sayed**.
+Mizan is a local-first personal finance app. Log expenses and income by hand, track your account balances, and see how your budget and net worth change over time.
 
 ## Windows, iPhone, and Android
 
@@ -96,3 +96,9 @@ npm test
 Run the native desktop app with `cargo run --locked -p mizan`. On Windows, build the release binary with `cargo build --release --locked -p mizan` and run NSIS against `packaging/installer.nsi` from the packaging directory.
 
 GitHub Actions builds the Windows installer and verifies installation, retention of a test ledger across an upgrade, and startup of the installed app. The Pages workflow builds the shared WebAssembly engine and tests the PWA in Chromium and WebKit before publishing the static assets. Each deployment uses its commit SHA to version the offline cache.
+
+## Credits
+
+Published by **CipherVaults**.
+
+Credits to **Mohamed Sayed**.
