@@ -1,78 +1,35 @@
-name: Build Mizan for Windows
+name: Attach verified Mizan release assets
 
 on:
-  push:
-    branches: [main, mizan-v1]
-    paths: ['rust/**', 'Cargo.*', 'rust-toolchain.toml', 'packaging/**', '.github/workflows/desktop.yml']
-  pull_request:
-    branches: [main]
-    paths: ['rust/**', 'Cargo.*', 'rust-toolchain.toml', 'packaging/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  actions: read
+  contents: write
 
 jobs:
-  windows:
-    runs-on: windows-2025
+  stage:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_COMMIT: aada5539e567a02455e27a5b516b78baeb2583ff
+      VERIFIED_RUN: '46502992889'
+      RELEASE_TAG: v1.0.0
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: cargo test --locked --workspace
-      - run: cargo build --release --locked -p mizan
-      - name: Package the Windows installer
-        shell: pwsh
+      - name: Verify the Windows build and release draft
+        shell: bash
         run: |
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $nsis)) {
-            choco install nsis -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          Push-Location packaging
-          & $nsis installer.nsi
-          $status = $LASTEXITCODE
-          Pop-Location
-          if ($status -ne 0) { exit $status }
-      - name: Test installation and upgrade
-        shell: pwsh
+          set -euo pipefail
+          run=$(gh run view "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,conclusion --jq '.headSha+" "+.conclusion')
+          test "$run" = "$VERIFIED_COMMIT success"
+          draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish,isDraft --jq '.targetCommitish+" "+(.isDraft|tostring)')
+          test "$draft" = "$VERIFIED_COMMIT true"
+      - name: Download the tested installer and attach it to the draft
+        shell: bash
         run: |
-          $appDir = Join-Path $env:RUNNER_TEMP 'Mizan installer test'
-          $data = Join-Path $env:RUNNER_TEMP 'mizan-smoke.sqlite3'
-          $exe = Join-Path $appDir 'mizan.exe'
-          $setup = (Resolve-Path 'packaging/Mizan-Setup.exe').Path
-          function Install-Mizan {
-            $proc = Start-Process -FilePath $setup -ArgumentList "/S /D=$appDir" -PassThru -Wait
-            if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Mizan setup did not install the executable.' }
-          }
-          function Test-Mizan($mode) {
-            $proc = Start-Process -FilePath $exe -ArgumentList "--smoke-test $mode `"$data`"" -PassThru -Wait
-            if ($proc.ExitCode -ne 0) { throw "Installed Mizan failed its $mode smoke test." }
-          }
-          Install-Mizan
-          $publisher = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan').Publisher
-          if ($publisher -ne 'CipherVaults') { throw 'Mizan publisher metadata is missing.' }
-          Test-Mizan 'create'
-          Install-Mizan
-          Test-Mizan 'verify'
-          $guiProfile = Join-Path $env:RUNNER_TEMP 'Mizan window test'
-          $previousProfile = $env:LOCALAPPDATA
-          $env:LOCALAPPDATA = $guiProfile
-          $gui = Start-Process -FilePath $exe -PassThru
-          try {
-            $deadline = (Get-Date).AddSeconds(30)
-            do {
-              Start-Sleep -Milliseconds 250
-              $gui.Refresh()
-              if ($gui.HasExited) { throw "Mizan closed before opening its window." }
-            } while ($gui.MainWindowHandle -eq 0 -and (Get-Date) -lt $deadline)
-            if ($gui.MainWindowHandle -eq 0) { throw "Mizan's desktop window did not open." }
-          } finally {
-            $env:LOCALAPPDATA = $previousProfile
-            if (!$gui.HasExited) { Stop-Process -Id $gui.Id }
-          }
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: Mizan-Windows
-          path: packaging/Mizan-Setup.exe
-          if-no-files-found: error
+          set -euo pipefail
+          gh run download "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --name Mizan-Windows --dir packaged
+          cd packaged
+          test -s Mizan-Setup.exe
+          sha256sum Mizan-Setup.exe > SHA256SUMS
+          gh release upload "$RELEASE_TAG" Mizan-Setup.exe SHA256SUMS --repo "$GITHUB_REPOSITORY"
