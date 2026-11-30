@@ -1,0 +1,567 @@
+use chrono::{Days, NaiveDate};
+use iced::widget::{button, column, container, row, svg, text, Space};
+use iced::{color, Alignment, Color, ContentFit, Element, Length};
+use mizan_core::{balance, occurrences, report, summarize, Entry, Filter, Ledger, Totals};
+use std::collections::BTreeMap;
+
+use crate::{activity_amount, design as ui, label_for, today, App, Message, Page};
+
+impl App {
+    pub fn overview<'a>(&'a self, ledger: &'a Ledger, insights: bool) -> Element<'a, Message> {
+        let p = self.palette();
+        let (from, through) = self.period_bounds();
+        let query = Filter {
+            from: Some(from),
+            through: Some(through),
+            ..Filter::default()
+        };
+        let totals = summarize(ledger, &query);
+        let mut entries: Vec<_> = ledger
+            .transactions
+            .iter()
+            .filter(|entry| (from..=through).contains(&entry.date))
+            .collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse((entry.date, entry.created)));
+        let caption = if ledger.settings.start_day == 1 {
+            from.format("%B %Y").to_string()
+        } else {
+            format!("{} – {}", from.format("%b %e"), through.format("%b %e"))
+        };
+        let date_control = container(
+            row![
+                button(ui::icon("left", 17., p.muted))
+                    .padding(8)
+                    .style(button::text)
+                    .on_press(Message::Period(-1)),
+                text(caption).font(ui::SEMIBOLD).size(15),
+                button(ui::icon("right", 17., p.muted))
+                    .padding(8)
+                    .style(button::text)
+                    .on_press(Message::Period(1)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([3, 4])
+        .style(move |_| ui::box_style(p.paper, p.border, 11.));
+        let tools = row![
+            date_control,
+            ui::secondary(ui::icon(
+                if ledger.settings.hide {
+                    "eye-off"
+                } else {
+                    "eye"
+                },
+                17.,
+                p.ink
+            ))
+            .on_press(Message::ToggleHide),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let title = if insights { "Insights" } else { "Overview" };
+        let mut page = column![
+            row![ui::title(title).width(Length::Fill), tools]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            self.cash_hero(ledger, &entries, &totals, from, through),
+        ]
+        .spacing(17);
+        if insights {
+            return page
+                .push(self.spending_card(ledger, &query, &totals, true))
+                .push(ui::panel(
+                    "Period review",
+                    Some(ui::link("Edit note", Message::New("Review note"))),
+                    text(
+                        ledger
+                            .notes
+                            .get(&from.format("%Y-%m").to_string())
+                            .map_or("Keep a note about anything unusual this period.", |note| {
+                                note.as_str()
+                            }),
+                    )
+                    .color(p.muted),
+                ))
+                .into();
+        }
+        page = page.push(
+            row![
+                self.spending_card(ledger, &query, &totals, false)
+                    .width(Length::FillPortion(53))
+                    .height(255),
+                self.account_card(ledger)
+                    .width(Length::FillPortion(47))
+                    .height(255),
+            ]
+            .spacing(17),
+        );
+        page.push(self.recent_card(ledger, &entries))
+            .push(
+                row![
+                    self.upcoming_card(ledger),
+                    self.budget_card(ledger, &totals)
+                ]
+                .spacing(17),
+            )
+            .into()
+    }
+
+    fn cash_hero<'a>(
+        &self,
+        ledger: &Ledger,
+        entries: &[&Entry],
+        totals: &Totals,
+        from: NaiveDate,
+        through: NaiveDate,
+    ) -> Element<'a, Message> {
+        let hero_ink = color!(0xfbF8eb);
+        let hero_muted = color!(0xc3d2c5);
+        let stat = |label: &'static str, glyph, amount, kind: &'static str| {
+            button(
+                column![
+                    row![
+                        ui::icon(glyph, 14., color!(0xdce5aa)),
+                        text(label).size(14).color(hero_muted)
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                    text(self.money(amount))
+                        .size(18)
+                        .font(ui::SEMIBOLD)
+                        .color(hero_ink)
+                ]
+                .spacing(5),
+            )
+            .padding(0)
+            .style(button::text)
+            .on_press(Message::OverviewDrill(kind, String::new()))
+        };
+        let hero_totals = column![
+            text("Net cash flow").size(15).color(hero_muted),
+            button(
+                text(self.money(totals.net))
+                    .font(ui::BOLD)
+                    .size(62)
+                    .color(hero_ink)
+            )
+            .padding(0)
+            .style(button::text)
+            .on_press(Message::OverviewDrill("cashflow", String::new())),
+            ui::divider(Color::from_rgba(0.75, 0.83, 0.77, 0.19)),
+            row![
+                stat("Income", "down", totals.income, "income"),
+                stat("Expenses", "up", totals.expense, "spending")
+            ]
+            .spacing(30),
+        ]
+        .spacing(11)
+        .width(Length::FillPortion(56));
+        let mut daily = BTreeMap::<NaiveDate, i64>::new();
+        for entry in entries.iter().filter(|e| e.kind != "transfer") {
+            *daily.entry(entry.date).or_default() += activity_amount(entry);
+        }
+        let end = entries
+            .first()
+            .map_or(today(), |entry| entry.date.max(today()))
+            .clamp(from, through);
+        let mut running = vec![0_i64];
+        for offset in 0..=(end - from).num_days() {
+            let date = from + Days::new(offset as u64);
+            let sum = running.last().copied().unwrap_or(0) + daily.get(&date).copied().unwrap_or(0);
+            running.push(sum);
+        }
+        if ledger.settings.hide {
+            running.fill(0);
+        }
+        let spark = column![
+            text("Cumulative cash flow").size(13).color(hero_muted),
+            svg(svg::Handle::from_memory(cash_trend(&running).into_bytes()))
+                .width(Length::Fill)
+                .height(100)
+                .content_fit(ContentFit::Fill),
+            row![
+                text(from.format("%b %e").to_string())
+                    .size(13)
+                    .color(hero_muted),
+                Space::with_width(Length::Fill),
+                text(end.format("%b %e").to_string())
+                    .size(13)
+                    .color(hero_muted),
+            ],
+        ]
+        .spacing(7)
+        .width(Length::FillPortion(44));
+        let backdrop = svg(svg::Handle::from_memory(
+            include_bytes!("../assets/cash-flow.svg").as_slice(),
+        ))
+        .width(Length::Fill)
+        .height(240)
+        .content_fit(ContentFit::Fill);
+        let hero = container(
+            row![hero_totals, spark]
+                .spacing(30)
+                .align_y(Alignment::Center),
+        )
+        .padding([24, 30])
+        .width(Length::Fill)
+        .height(240)
+        .align_y(Alignment::Center);
+        iced::widget::stack![backdrop, hero].into()
+    }
+
+    fn spending_card<'a>(
+        &self,
+        ledger: &Ledger,
+        query: &Filter,
+        totals: &Totals,
+        expanded: bool,
+    ) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
+        let mut cells =
+            report(ledger, query, "spending", "category", "", today()).unwrap_or_default();
+        cells.retain(|cell| cell.amount != 0);
+        cells.sort_by_key(|c| std::cmp::Reverse(c.amount));
+        let jump = if expanded {
+            Some(ui::link("Reports", Message::Go(Page::Reports)))
+        } else {
+            Some(ui::link("Insights", Message::Go(Page::Insights)))
+        };
+        if cells.is_empty() {
+            return ui::panel(
+                "Spending by category",
+                jump,
+                text("No net spending for this period.")
+                    .color(p.muted)
+                    .size(15),
+            );
+        }
+        let count = if expanded { cells.len() } else { 5 };
+        let hidden = ledger.settings.hide;
+        let mut legend = column![].width(Length::Fill).spacing(4);
+        let colors = [
+            color!(0x39776b),
+            color!(0xdc9a63),
+            color!(0xb48ba4),
+            color!(0x82a6bc),
+            color!(0xa7a875),
+        ];
+        for (i, c) in cells.iter().take(count).enumerate() {
+            let color = if hidden {
+                p.border
+            } else {
+                colors[i % colors.len()]
+            };
+            let dot = container(Space::new(8, 8))
+                .style(move |_| ui::box_style(color, Color::TRANSPARENT, 4.));
+            legend = legend.push(
+                button(
+                    row![
+                        dot,
+                        text(label_for(ledger, &c.row))
+                            .color(p.muted)
+                            .size(14)
+                            .width(Length::Fill),
+                        text(self.money(c.amount)).font(ui::SEMIBOLD).size(14),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding(4)
+                .style(button::text)
+                .width(Length::Fill)
+                .on_press(Message::OverviewDrill("spending", c.row.clone())),
+            );
+        }
+        let ring = donut_art(&cells, &colors, hidden);
+        let donut = iced::widget::stack![
+            svg(svg::Handle::from_memory(ring.into_bytes()))
+                .width(112)
+                .height(112),
+            container(text(self.money(totals.expense)).size(14).font(ui::SEMIBOLD)).center(112)
+        ];
+        ui::panel(
+            "Spending by category",
+            jump,
+            row![donut, legend].spacing(22).align_y(Alignment::Center),
+        )
+    }
+
+    fn account_card<'a>(&self, ledger: &'a Ledger) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
+        let mut items = column![].spacing(2);
+        for (index, account) in ledger.accounts.iter().take(3).enumerate() {
+            if index != 0 {
+                items = items.push(ui::divider(p.border));
+            }
+            let account_type = match account.kind.as_str() {
+                "card" => "Credit card",
+                "checking" => "Checking",
+                "savings" => "Savings",
+                "loan" => "Loan",
+                _ => "Cash",
+            };
+            items = items.push(
+                button(
+                    row![
+                        ui::badge(
+                            if account.kind == "card" {
+                                "card"
+                            } else {
+                                "wallet"
+                            },
+                            p
+                        ),
+                        column![
+                            text(&account.name).font(ui::SEMIBOLD).size(16),
+                            text(account_type).color(p.muted).size(14)
+                        ]
+                        .width(Length::Fill),
+                        text(self.money(balance(ledger, &account.id, None))).size(16),
+                    ]
+                    .spacing(11)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([7, 0])
+                .style(button::text)
+                .on_press(Message::OverviewDrill("account", account.id.clone())),
+            );
+        }
+        ui::panel(
+            "Accounts",
+            Some(ui::link("All accounts", Message::Go(Page::Accounts))),
+            items,
+        )
+    }
+
+    fn upcoming_card<'a>(&self, ledger: &'a Ledger) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
+        let start = today();
+        let end = start + Days::new(14);
+        let mut unpaid = Vec::new();
+        for bill in &ledger.bills {
+            for date in occurrences(bill.start, &bill.interval, start, end) {
+                if !ledger.transactions.iter().any(|entry| {
+                    entry.bill_id.as_deref() == Some(&bill.id) && entry.due == Some(date)
+                }) {
+                    unpaid.push((date, bill));
+                }
+            }
+        }
+        unpaid.sort_by_key(|(date, _)| *date);
+        let mut rows = column![].spacing(9);
+        if unpaid.is_empty() {
+            rows = rows.push(text("Nothing due in the next two weeks.").color(p.muted));
+        }
+        for (date, bill) in unpaid.into_iter().take(3) {
+            rows = rows.push(
+                row![
+                    ui::badge(
+                        if bill.kind == "paycheck" {
+                            "wallet"
+                        } else {
+                            "clock"
+                        },
+                        p
+                    ),
+                    column![
+                        text(&bill.name).font(ui::SEMIBOLD),
+                        text(date.format("%b %e").to_string())
+                            .size(14)
+                            .color(p.muted)
+                    ]
+                    .width(Length::Fill),
+                    text(self.money(bill.amount)).font(ui::SEMIBOLD),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+        ui::panel(
+            "Coming up",
+            Some(ui::link("Bills", Message::Go(Page::Plan))),
+            rows,
+        )
+    }
+
+    fn budget_card<'a>(
+        &self,
+        ledger: &Ledger,
+        totals: &Totals,
+    ) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
+        let mut rows = column![].spacing(11);
+        if ledger.budgets.is_empty() {
+            rows = rows.push(text("Set a spending limit to see what’s left.").color(p.muted));
+        }
+        for budget in ledger.budgets.iter().take(3) {
+            let label = if budget.category.is_empty() {
+                "Overall spending".to_owned()
+            } else {
+                label_for(ledger, &budget.category)
+            };
+            let spent = if budget.category.is_empty() {
+                totals.expense
+            } else {
+                totals
+                    .categories
+                    .get(&budget.category)
+                    .copied()
+                    .unwrap_or(0)
+            };
+            rows = rows.push(
+                row![
+                    text(label).font(ui::SEMIBOLD).width(Length::Fill),
+                    text(format!("{} left", self.money(budget.amount - spent))).color(p.muted),
+                ]
+                .spacing(8),
+            );
+        }
+        ui::panel(
+            "Budget watch",
+            Some(ui::link("Budgets", Message::Go(Page::Plan))),
+            rows,
+        )
+    }
+
+    fn recent_card<'a>(
+        &self,
+        ledger: &'a Ledger,
+        entries: &[&'a Entry],
+    ) -> iced::widget::Container<'a, Message> {
+        let p = self.palette();
+        let mut list = column![];
+        if entries.is_empty() {
+            list = list.push(text("No entries for this period.").size(15).color(p.muted));
+        } else {
+            list = list.push(
+                row![
+                    Space::with_width(34),
+                    text("ENTRY")
+                        .size(12)
+                        .color(p.muted)
+                        .width(Length::FillPortion(39)),
+                    text("CATEGORY")
+                        .size(12)
+                        .color(p.muted)
+                        .width(Length::FillPortion(22)),
+                    text("ACCOUNT")
+                        .size(12)
+                        .color(p.muted)
+                        .width(Length::FillPortion(22)),
+                    container(text("AMOUNT").size(12).color(p.muted))
+                        .align_right(Length::FillPortion(17)),
+                ]
+                .spacing(11)
+                .padding([4, 0]),
+            );
+        }
+        for entry in entries.iter().take(5) {
+            let category = ledger
+                .categories
+                .iter()
+                .find(|cat| Some(cat.id.as_str()) == entry.category.as_deref());
+            let (glyph, category_name) = match entry.kind.as_str() {
+                "refund" => ("refund", "Refund"),
+                "transfer" => ("transfer", "Transfer"),
+                _ => category.map_or(("grid", "Uncategorized"), |c| {
+                    (c.icon.as_str(), c.name.as_str())
+                }),
+            };
+            list = list.push(ui::divider(p.border)).push(
+                button(
+                    row![
+                        ui::badge(glyph, p),
+                        column![
+                            text(&entry.name).size(16).font(ui::SEMIBOLD),
+                            text(entry.date.format("%b %e").to_string())
+                                .size(14)
+                                .color(p.muted)
+                        ]
+                        .width(Length::FillPortion(39)),
+                        text(category_name)
+                            .size(14)
+                            .color(p.muted)
+                            .width(Length::FillPortion(22)),
+                        text(label_for(ledger, &entry.account))
+                            .size(14)
+                            .color(p.muted)
+                            .width(Length::FillPortion(22)),
+                        container(text(self.money(activity_amount(entry))).size(16))
+                            .align_right(Length::FillPortion(17)),
+                    ]
+                    .spacing(11)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([8, 0])
+                .style(button::text)
+                .on_press(Message::EditEntry(entry.id.clone())),
+            );
+        }
+        ui::panel(
+            "Recent activity",
+            Some(ui::link("All activity", Message::Go(Page::Transactions))),
+            list,
+        )
+    }
+}
+
+fn donut_art(cells: &[mizan_core::Cell], colors: &[Color], hidden: bool) -> String {
+    use std::fmt::Write;
+
+    let radius = 49.5;
+    let circumference = std::f64::consts::TAU * radius;
+    let mut out = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112"><g fill="none" stroke-width="13">"#,
+    );
+    let mut offset = 0.;
+    let total = cells.iter().map(|cell| cell.amount.max(0)).sum::<i64>();
+    if hidden || total == 0 {
+        out.push_str(r##"<circle cx="56" cy="56" r="49.5" stroke="#cbd5c9"/>"##);
+    } else {
+        for (i, cell) in cells.iter().enumerate().filter(|(_, cell)| cell.amount > 0) {
+            let length = cell.amount as f64 / total as f64 * circumference;
+            let [r, g, b, _] = colors[i % colors.len()].into_rgba8();
+            let _ = write!(
+                out,
+                r##"<circle cx="56" cy="56" r="{radius}" stroke="#{r:02x}{g:02x}{b:02x}" stroke-dasharray="{length} {circumference}" stroke-dashoffset="{}" transform="rotate(-90 56 56)"/>"##,
+                -offset
+            );
+            offset += length;
+        }
+    }
+    out.push_str("</g></svg>");
+    out
+}
+
+fn cash_trend(values: &[i64]) -> String {
+    let min = values.iter().copied().min().unwrap_or(0);
+    let delta = values.iter().copied().max().unwrap_or(0) - min;
+    let points: Vec<_> = values
+        .iter()
+        .enumerate()
+        .map(|(i, amount)| {
+            let ratio = if delta == 0 {
+                0.45
+            } else {
+                (amount - min) as f32 / delta as f32
+            };
+            format!(
+                "{:.2},{:.2}",
+                i as f32 * 340. / (values.len() - 1).max(1) as f32,
+                83. - 68. * ratio
+            )
+        })
+        .collect();
+    let points = points.join(" ");
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="340" height="100" viewBox="0 0 340 100" preserveAspectRatio="none">
+        <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#d9e5ae" stop-opacity=".22"/><stop offset="1" stop-color="#d9e5ae" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#c1d6c2" opacity=".16"/>
+        <polygon points="0,100 {points} 340,100" fill="url(#fill)"/>
+        <polyline points="{points}" fill="none" stroke="#dfe6ad" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>"##
+    )
+}

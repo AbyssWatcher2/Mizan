@@ -8,6 +8,8 @@ Mizan is a local-first personal finance app. Log expenses and income by hand, tr
 
 Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same financial engine through WebAssembly and saves your ledger in IndexedDB. Both apps run locally and support the same encrypted ledger backups.
 
+The Windows app uses the web app’s Source Sans 3 typography, light and dark palettes, and dashboard layout. The sample ledger is available on both platforms.
+
 - Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
 - Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
 - Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
@@ -18,7 +20,7 @@ Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same 
 2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
 3. Use **Settings → Data & backups** to save a copy of your ledger.
 
-![Mizan’s desktop overview showing net cash flow, spending by category, and account balances](docs/screenshots/desktop-overview-egp.png)
+![Native Mizan desktop app showing net cash flow, spending by category, and account balances](docs/screenshots/native-overview-egp.png)
 
 ## What you can track
 
@@ -40,7 +42,7 @@ New ledgers use **EGP**. Choose **EGP** or **USD** when logging an entry. For a 
   <img src="docs/screenshots/mobile-usd-entry.png" width="290" alt="Dark-mode USD expense entry with the EGP exchange rate and Education category">
 </p>
 
-![Mizan Reports showing spending by category and filters for dates, account, category, and project](docs/screenshots/desktop-reports-egp.png)
+![Mizan Reports in a browser showing spending by category and filters for dates, account, category, and project](docs/screenshots/desktop-reports-egp.png)
 
 Screenshots show the sample ledger. The USD entry uses an illustrative exchange rate.
 
@@ -93,4 +95,4 @@ npm test
 
 Run the native desktop app with `cargo run --locked -p mizan`. On Windows, build the release binary with `cargo build --release --locked -p mizan` and run NSIS against `packaging/installer.nsi` from the packaging directory.
 
-GitHub Actions builds the Windows installer and checks installation and upgrade using a test ledger. The Pages workflow builds the shared WebAssembly engine and tests the PWA in Chromium and WebKit before publishing the static assets. Each deployment uses its commit SHA to version the offline cache.
+GitHub Actions builds the Windows installer and verifies installation, retention of a test ledger across an upgrade, and startup of the installed app. The Pages workflow builds the shared WebAssembly engine and tests the PWA in Chromium and WebKit before publishing the static assets. Each deployment uses its commit SHA to version the offline cache.

@@ -7,6 +7,10 @@ pub struct Store {
     revision: i64,
 }
 impl Store {
+    pub fn has_saved_ledger(&self) -> bool {
+        self.revision > 0
+    }
+
     pub fn open() -> Result<(Self, Ledger)> {
         let directory = std::env::var_os("LOCALAPPDATA")
             .or_else(|| std::env::var_os("XDG_DATA_HOME"))

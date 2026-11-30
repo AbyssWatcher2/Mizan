@@ -4,13 +4,17 @@
 )]
 
 mod chart;
+mod design;
+mod icon_paths;
+mod overview;
 mod store;
 
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Space,
+    button, checkbox, column, container, opaque, pick_list, row, scrollable, text, text_input,
+    Space,
 };
-use iced::{color, keyboard, Element, Length, Subscription, Task, Theme};
+use iced::{color, keyboard, Alignment, Color, Element, Length, Subscription, Task};
 use mizan_core::*;
 use serde_json::Value;
 use std::{
@@ -48,40 +52,46 @@ fn main() -> iced::Result {
         }
         return Ok(());
     }
-    iced::application("Mizan", App::update, App::view)
-        .theme(|app: &App| {
-            let dark = matches!(
-                app.ledger.as_ref().map(|l| l.settings.theme.as_str()),
-                Some("dark")
-            );
-            Theme::custom(
-                "Mizan".into(),
-                if dark {
-                    iced::theme::Palette {
-                        background: color!(0x151d19),
-                        text: color!(0xf1f0e6),
-                        primary: color!(0xa5ceb9),
-                        success: color!(0xadcfac),
-                        danger: color!(0xefac9a),
-                    }
-                } else {
-                    iced::theme::Palette {
-                        background: color!(0xf7f6f1),
-                        text: color!(0x192e27),
-                        primary: color!(0x245b4c),
-                        success: color!(0x255848),
-                        danger: color!(0x9b402e),
-                    }
-                },
-            )
-        })
+    let mut application = iced::application("Mizan", App::update, App::view)
+        .theme(|app: &App| design::theme(app.palette()))
         .subscription(App::subscription)
-        .window_size((1150.0, 790.0))
-        .run_with(|| (App::open(), Task::none()))
+        .default_font(design::REGULAR)
+        .window_size((1320.0, 940.0));
+    for font in design::FONTS {
+        application = application.font(font);
+    }
+    application.run_with(|| (App::open(), Task::none()))
 }
 
 fn today() -> NaiveDate {
     Local::now().date_naive()
+}
+
+fn sample_ledger() -> Result<Ledger> {
+    let fixture: Value = serde_json::from_str(include_str!("sample.json")).map_err(stringify)?;
+    let reference: NaiveDate = fixture["date"]
+        .as_str()
+        .ok_or("Missing sample date.")?
+        .parse()
+        .map_err(stringify)?;
+    let mut ledger = Ledger::from_json(&fixture["ledger"].to_string())?;
+    let date = today();
+    let month = date.with_day(1).ok_or("Invalid sample month.")?;
+    let past = |original: NaiveDate| (date - (reference - original)).max(month);
+    for entry in &mut ledger.transactions {
+        entry.date = past(entry.date);
+    }
+    for item in &mut ledger.bills {
+        item.start = date + (item.start - reference);
+    }
+    for goal in &mut ledger.goals {
+        let target: NaiveDate = goal.date.parse().map_err(stringify)?;
+        goal.date = (date + (target - reference)).to_string();
+        for contribution in &mut goal.contributions {
+            contribution.date = past(contribution.date);
+        }
+    }
+    Ok(ledger)
 }
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -142,17 +152,21 @@ enum Page {
     Transactions,
     Accounts,
     Plan,
+    Insights,
     Reports,
+    Planning,
     Data,
 }
 impl Page {
     fn label(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
+            Self::Overview => "Home",
             Self::Transactions => "Activity",
             Self::Accounts => "Accounts",
             Self::Plan => "Plan",
+            Self::Insights => "Insights",
             Self::Reports => "Reports",
+            Self::Planning => "Planning workspace",
             Self::Data => "Settings",
         }
     }
@@ -247,6 +261,11 @@ fn entry_form(entry: &Entry, currency: &str, id: String) -> Form {
 #[derive(Clone, Debug)]
 enum Message {
     Go(Page),
+    Period(i32),
+    ToggleHide,
+    OverviewDrill(&'static str, String),
+    OpenPersonal,
+    OpenSample,
     New(&'static str),
     EditEntry(String),
     EditRecord(&'static str, String),
@@ -296,6 +315,8 @@ enum Pending {
 struct App {
     store: Option<Store>,
     ledger: Option<Ledger>,
+    personal: Option<Ledger>,
+    period: NaiveDate,
     page: Page,
     notice: String,
     form: Option<Form>,
@@ -313,13 +334,29 @@ struct App {
 }
 impl App {
     fn open() -> Self {
-        let (store, ledger, notice) = match Store::open() {
+        Self::from_store(Store::open())
+    }
+
+    fn from_store(result: Result<(Store, Ledger)>) -> Self {
+        let (store, ledger, notice) = match result {
             Ok((store, ledger)) => (Some(store), Some(ledger), String::new()),
             Err(error) => (None, None, error),
         };
+        let mut ledger = ledger;
+        let personal = if store.as_ref().is_some_and(|s| !s.has_saved_ledger()) {
+            match sample_ledger() {
+                Ok(sample) => ledger.replace(sample),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let period = cycle_start(today(), ledger.as_ref().map_or(1, |l| l.settings.start_day));
         Self {
             store,
             ledger,
+            personal,
+            period,
             notice,
             page: Page::Overview,
             form: None,
@@ -350,10 +387,14 @@ impl App {
         })
     }
     fn commit(&mut self, next: Ledger, message: &str) -> Result<()> {
-        self.store
-            .as_mut()
-            .ok_or("Mizan could not open the database.")?
-            .save(&next)?;
+        if self.personal.is_some() {
+            next.validate()?;
+        } else {
+            self.store
+                .as_mut()
+                .ok_or("Mizan could not open the database.")?
+                .save(&next)?;
+        }
         self.ledger = Some(next);
         self.notice = message.into();
         Ok(())
@@ -395,6 +436,12 @@ impl App {
         form.set("measure", "spending");
         form.set("group", "category");
         form.set("width", "1");
+        if kind == "Review note" {
+            let key = self.period.format("%Y-%m").to_string();
+            if let Some(note) = ledger.notes.get(&key) {
+                form.set("note", note);
+            }
+        }
         form.set("scenario kind", "Purchase");
         form.set("new date", (today() + Days::new(7)).to_string());
         if kind == "Month close" {
@@ -416,6 +463,59 @@ impl App {
                 self.deletion = None;
                 self.selection = None;
                 self.notice.clear();
+            }
+            Message::Period(step) => {
+                let months = Months::new(step.unsigned_abs());
+                let target = if step < 0 {
+                    self.period.checked_sub_months(months)
+                } else {
+                    self.period.checked_add_months(months)
+                };
+                if let Some(date) = target.filter(|day| (1000..=9999).contains(&day.year())) {
+                    self.period = date;
+                }
+            }
+            Message::ToggleHide => {
+                let mut next = self.ledger.as_ref().unwrap().clone();
+                next.settings.hide = !next.settings.hide;
+                self.commit(next, "")?;
+            }
+            Message::OverviewDrill(kind, key) => {
+                let (from, through) = self.period_bounds();
+                self.filter = if kind == "account" {
+                    Filter {
+                        account: key,
+                        ..Filter::default()
+                    }
+                } else {
+                    Filter {
+                        from: Some(from),
+                        through: Some(through),
+                        kind: kind.into(),
+                        category: key,
+                        ..Filter::default()
+                    }
+                };
+                self.page = Page::Transactions;
+                self.search.clear();
+                self.selection = None;
+                self.sync_dates();
+            }
+            Message::OpenPersonal => {
+                if let Some(ledger) = self.personal.as_ref() {
+                    self.store
+                        .as_mut()
+                        .ok_or("Mizan could not open the database.")?
+                        .save(ledger)?;
+                    self.ledger = self.personal.take();
+                    self.reset_view();
+                }
+            }
+            Message::OpenSample => {
+                if self.personal.is_none() {
+                    self.personal = self.ledger.replace(sample_ledger()?);
+                    self.reset_view();
+                }
             }
             Message::New(kind) => self.new_form(kind),
             Message::Shortcut if self.form.is_none() => self.new_form("Entry"),
@@ -568,9 +668,12 @@ impl App {
             }
             Message::Save => self.save_form()?,
             Message::OpenFile(kind) => {
+                if kind == "Merge backup" && self.personal.is_some() {
+                    return fail("Open your personal ledger before merging a backup.");
+                }
                 return Ok(Task::perform(pick_file(kind), move |result| {
                     Message::File(kind, result)
-                }))
+                }));
             }
             Message::File(kind, result) => {
                 if let Some(content) = result? {
@@ -1186,6 +1289,12 @@ impl App {
                     entries: statement_ids(&next, account, date),
                 });
             }
+            "Review note" => {
+                next.notes.insert(
+                    self.period.format("%Y-%m").to_string(),
+                    form.get("note").trim().into(),
+                );
+            }
             "Month close" => {
                 let through = date()?;
                 if through > today() {
@@ -1365,6 +1474,17 @@ impl App {
             "Encrypted backup" => return fail("Use Download to create the backup."),
             _ => return fail("Unknown form."),
         }
+        if form.kind == "Confirm restore" && self.personal.is_some() {
+            self.store
+                .as_mut()
+                .ok_or("Mizan could not open the database.")?
+                .save(&next)?;
+            self.personal = None;
+            self.ledger = Some(next);
+            self.reset_view();
+            self.notice = "Backup restored.".into();
+            return Ok(());
+        }
         self.commit(next, "Saved.")?;
         if form.kind == "Scenario" {
             self.scenario = form.id;
@@ -1422,124 +1542,221 @@ impl App {
             Message::Written,
         ))
     }
+    fn palette(&self) -> design::Palette {
+        if self
+            .ledger
+            .as_ref()
+            .is_some_and(|l| l.settings.theme == "dark")
+        {
+            design::DARK
+        } else {
+            design::LIGHT
+        }
+    }
+    fn period_bounds(&self) -> (NaiveDate, NaiveDate) {
+        let next = self
+            .period
+            .checked_add_months(Months::new(1))
+            .unwrap_or(self.period);
+        (self.period, (next - Days::new(1)).max(self.period))
+    }
+    fn sync_dates(&mut self) {
+        self.dates = [self.filter.from, self.filter.through]
+            .map(|date| date.map_or(String::new(), |d| d.to_string()));
+    }
+    fn reset_view(&mut self) {
+        self.page = Page::Overview;
+        self.period = cycle_start(
+            today(),
+            self.ledger.as_ref().map_or(1, |l| l.settings.start_day),
+        );
+        self.form = None;
+        self.entry_draft = None;
+        self.pending = None;
+        self.deletion = None;
+        self.selection = None;
+        self.notice.clear();
+    }
     fn money(&self, amount: i64) -> String {
         let settings = &self.ledger.as_ref().unwrap().settings;
         if settings.hide {
-            "••••".into()
-        } else {
-            format!("{} {}", settings.currency, decimal(amount))
+            return "••••".into();
         }
+        let absolute = amount.unsigned_abs();
+        let digits = (absolute / 100).to_string();
+        let mut grouped = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                grouped.push(',');
+            }
+            grouped.push(digit);
+        }
+        let sign = if amount < 0 { "−" } else { "" };
+        format!(
+            "{sign}{} {grouped}.{:02}",
+            settings.currency,
+            absolute % 100
+        )
     }
     fn view(&self) -> Element<'_, Message> {
+        let p = self.palette();
         let Some(ledger) = &self.ledger else {
             return container(text(&self.notice).size(22)).padding(36).into();
         };
-        let rail = column![
-            text("Mizan").size(34).color(color!(0x256453)),
-            button("+ New entry")
-                .on_press(Message::New("Entry"))
-                .width(Length::Fill),
+        let brand = row![
+            container(design::icon("brand", 22., color!(0xe9e8bd)))
+                .center(38)
+                .style(|_| design::box_style(color!(0x183f35), Color::TRANSPARENT, 11.)),
+            column![
+                text("Mizan").size(29).font(design::BOLD),
+                text("Personal ledger").size(14).color(p.muted)
+            ]
+            .spacing(0)
         ]
-        .spacing(12);
+        .spacing(11)
+        .align_y(Alignment::Center);
+        let rail = column![
+            container(brand).padding([5, 8]),
+            Space::with_height(24),
+            design::primary(
+                row![
+                    design::icon("plus", 16., p.paper),
+                    text("New entry").size(16).font(design::SEMIBOLD)
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+            )
+            .on_press(Message::New("Entry"))
+            .width(Length::Fill),
+            Space::with_height(18),
+        ]
+        .spacing(7);
         let rail = [
-            Page::Overview,
-            Page::Transactions,
-            Page::Accounts,
-            Page::Plan,
-            Page::Reports,
-            Page::Data,
+            (Page::Overview, "home"),
+            (Page::Transactions, "activity"),
+            (Page::Accounts, "wallet"),
+            (Page::Plan, "plan"),
+            (Page::Insights, "insights"),
+            (Page::Reports, "insights"),
+            (Page::Planning, "plan"),
         ]
         .into_iter()
-        .fold(rail, |rail, page| {
-            rail.push(
-                button(text(page.label()).size(16))
-                    .width(Length::Fill)
-                    .style(if self.page == page {
-                        button::primary
-                    } else {
-                        button::text
-                    })
-                    .on_press(Message::Go(page)),
-            )
+        .fold(rail, |rail, (page, glyph)| {
+            rail.push(design::nav(
+                page.label(),
+                glyph,
+                self.page == page,
+                Message::Go(page),
+                p,
+            ))
         });
-        let content = if let Some((_, _)) = &self.deletion {
-            column![
-                text("Remove this record?").size(30),
-                row![
-                    button("Remove").on_press(Message::ConfirmDelete),
-                    button("Cancel").on_press(Message::Cancel)
-                ]
-                .spacing(12)
-            ]
-            .spacing(18)
-            .into()
-        } else if let Some(form) = &self.form {
-            self.form_view(ledger, form)
-        } else {
-            match self.page {
-                Page::Overview => self.overview(ledger),
-                Page::Transactions => self.activity(ledger),
-                Page::Accounts => self.accounts(ledger),
-                Page::Plan => self.plan(ledger),
-                Page::Reports => self.reports(ledger),
-                Page::Data => self.data(ledger),
-            }
+        let rail = rail
+            .push(Space::with_height(Length::Fill))
+            .push(design::nav(
+                "Settings",
+                "settings",
+                self.page == Page::Data,
+                Message::Go(Page::Data),
+                p,
+            ))
+            .push(design::divider(p.border))
+            .push(
+                container(
+                    row![
+                        design::icon("lock", 14., p.muted),
+                        text("Stored on this device").size(13).color(p.muted)
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 8]),
+            );
+        let content = match self.page {
+            Page::Overview => self.overview(ledger, false),
+            Page::Insights => self.overview(ledger, true),
+            Page::Transactions => self.activity(ledger),
+            Page::Accounts => self.accounts(ledger),
+            Page::Plan => self.plan(ledger),
+            Page::Planning => self.planning(ledger),
+            Page::Reports => self.reports(ledger),
+            Page::Data => self.data(ledger),
         };
-        row![
-            container(rail).padding(22).width(195).height(Length::Fill),
-            container(
-                column![
-                    scrollable(content).height(Length::Fill),
-                    text(&self.notice).size(15).color(color!(0x256453))
-                ]
-                .spacing(10)
-            )
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .padding(28)
-        ]
-        .into()
-    }
-    fn overview<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
-        let date = today();
-        let from = cycle_start(date, ledger.settings.start_day);
-        let totals = summarize(
-            ledger,
-            &Filter {
-                from: Some(from),
-                through: Some(date),
-                ..Filter::default()
-            },
-        );
-        let cards = row![
-            metric("Income", self.money(totals.income)),
-            metric("Spending", self.money(totals.expense)),
-            metric("Net cash flow", self.money(totals.net)),
-            metric("Net worth", self.money(net_worth(ledger, date)))
-        ]
-        .spacing(16);
-        let mut content = column![
-            text("Overview").size(36),
-            text(from.format("%B %Y").to_string()).size(18),
-            cards,
-            text("Recent activity").size(24)
-        ]
-        .spacing(18);
-        let mut rows = ledger.transactions.iter().collect::<Vec<_>>();
-        rows.sort_by_key(|r| std::cmp::Reverse((r.date, r.created)));
-        for entry in rows.into_iter().take(8) {
-            content = content.push(
+        let mut page = column![].spacing(19);
+        if self.personal.is_some() {
+            page = page.push(
                 row![
-                    text(entry.date.to_string()).width(120),
-                    text(&entry.name).width(Length::Fill),
-                    text(self.money(entry.amount))
+                    design::icon("info", 15., p.muted),
+                    text("Sample ledger · changes are temporary")
+                        .size(14)
+                        .color(p.muted)
+                        .width(Length::Fill),
+                    design::link("Open my ledger", Message::OpenPersonal)
                 ]
-                .spacing(14),
+                .spacing(8)
+                .align_y(Alignment::Center),
             );
         }
-        content.into()
+        let mut body = column![scrollable(container(page.push(content)).padding([0, 12]))
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4)
+            ))]
+        .spacing(10);
+        if self.form.is_none() && !self.notice.is_empty() {
+            body = body.push(text(&self.notice).size(15).color(p.accent));
+        }
+        let base = row![
+            container(rail)
+                .padding([24, 19])
+                .width(231)
+                .height(Length::Fill)
+                .style(move |_| design::box_style(p.rail, p.border, 0.)),
+            container(body)
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .padding([34, 49]),
+        ];
+        let modal = if self.deletion.is_some() {
+            Some(
+                column![
+                    design::section("Remove this record?"),
+                    row![
+                        design::primary("Remove").on_press(Message::ConfirmDelete),
+                        design::secondary("Cancel").on_press(Message::Cancel)
+                    ]
+                    .spacing(12)
+                ]
+                .spacing(18)
+                .into(),
+            )
+        } else {
+            self.form.as_ref().map(|form| self.form_view(ledger, form))
+        };
+        if let Some(content) = modal {
+            let mut dialog = column![scrollable(container(content).padding([0, 6])).direction(
+                scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4)
+                )
+            )]
+            .spacing(10);
+            if !self.notice.is_empty() {
+                dialog = dialog.push(text(&self.notice).size(15).color(p.accent));
+            }
+            let card = container(dialog)
+                .padding(24)
+                .max_width(655)
+                .max_height(790)
+                .style(move |_| design::box_style(p.paper, p.border, 15.));
+            let backdrop = container(card).padding(28).center(Length::Fill).style(|_| {
+                container::Style::default().background(Color::from_rgba(0.04, 0.08, 0.06, 0.48))
+            });
+            iced::widget::stack![base, opaque(backdrop)].into()
+        } else {
+            base.into()
+        }
     }
     fn activity<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
+        let palette = self.palette();
         let mut filter = self.filter.clone();
         filter.search = self.search.clone();
         let ids = entry_ids(ledger, &filter);
@@ -1606,10 +1823,12 @@ impl App {
             }
         }
         let mut content = column![
-            text("Activity").size(36),
             row![
-                text_input("Search transactions", &self.search).on_input(Message::Search),
-                button("Export CSV").on_press(Message::Write("CSV"))
+                text_input("Search transactions", &self.search)
+                    .on_input(Message::Search)
+                    .padding([9, 11])
+                    .style(design::field),
+                design::secondary("Export CSV").on_press(Message::Write("CSV"))
             ]
             .spacing(12),
             self.filters(ledger),
@@ -1619,10 +1838,22 @@ impl App {
         ]
         .spacing(12);
         for entry in rows {
-            let mut item = row![button(text(&entry.name))
-                .style(button::text)
-                .width(Length::Fill)
-                .on_press(Message::EditEntry(entry.id.clone()))]
+            let glyph = ledger
+                .categories
+                .iter()
+                .find(|c| Some(c.id.as_str()) == entry.category.as_deref())
+                .map_or("grid", |category| category.icon.as_str());
+            let mut item = row![button(
+                row![
+                    design::badge(glyph, palette),
+                    text(&entry.name).font(design::SEMIBOLD)
+                ]
+                .spacing(11)
+                .align_y(Alignment::Center)
+            )
+            .style(button::text)
+            .width(Length::Fill)
+            .on_press(Message::EditEntry(entry.id.clone()))]
             .spacing(10);
             for (name, width) in optional {
                 if !self.columns.contains(name) {
@@ -1636,7 +1867,7 @@ impl App {
                 };
                 item = item.push(text(value).width(width));
             }
-            content = content.push(
+            content = content.push(design::divider(palette.border)).push(
                 item.push(
                     button("Remove")
                         .style(button::text)
@@ -1646,11 +1877,20 @@ impl App {
                 .align_y(iced::Alignment::Center),
             );
         }
-        content.into()
+        column![
+            row![
+                design::title("Activity").width(Length::Fill),
+                design::primary("New entry").on_press(Message::New("Entry"))
+            ]
+            .align_y(Alignment::Center),
+            design::panel("Transactions", None, content)
+        ]
+        .spacing(17)
+        .into()
     }
     fn accounts<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
         let mut content = column![
-            text("Accounts").size(36),
+            design::title("Accounts"),
             row![
                 button("Add account").on_press(Message::New("Account")),
                 button("Reconcile").on_press(Message::New("Reconcile")),
@@ -1721,48 +1961,168 @@ impl App {
         }
         content.into()
     }
-    fn plan<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
-        let mut content = column![
-            text("Plan").size(36),
-            row![
-                button("Schedule").on_press(Message::New("Schedule")),
-                button("Confirm due item").on_press(Message::New("Confirm schedule")),
-                button("Budget").on_press(Message::New("Budget")),
-                button("Savings goal").on_press(Message::New("Savings goal")),
-                button("Contribution").on_press(Message::New("Contribution"))
-            ]
-            .spacing(10),
-            row![
-                button("Project").on_press(Message::New("Project")),
-                button("Debt plan").on_press(Message::New("Debt plan")),
-                button("New scenario").on_press(Message::New("Scenario")),
-                button("Close month").on_press(Message::New("Month close"))
-            ]
-            .spacing(10),
-        ]
-        .spacing(16);
+    fn planning<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
+        let p = self.palette();
+        let date = today();
         let options = with_empty(
             named_choices(&ledger.scenarios, |s| (&s.id, &s.name)),
             "Baseline",
         );
         let selected = options.iter().find(|s| s.value == self.scenario).cloned();
-        content = content.push(pick_list(options, selected, |choice| {
-            Message::Scenario(choice.value)
-        }));
         let points = forecast(
             ledger,
-            today(),
+            date,
             ledger.scenarios.iter().find(|s| s.id == self.scenario),
         );
-        if let Some(low) = points.iter().min_by_key(|p| p.scenario) {
-            content = content.push(
+        let mut outlook = column![row![
+            pick_list(options, selected, |choice| Message::Scenario(choice.value))
+                .style(design::select)
+                .padding([9, 11]),
+            design::secondary("Add scenario").on_press(Message::New("Scenario"))
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)]
+        .spacing(12);
+        if let Some(low) = points.iter().min_by_key(|point| point.scenario) {
+            outlook = outlook.push(
                 row![
-                    metric("90-day forecast low", self.money(low.scenario)),
-                    metric("Date", low.date.to_string())
+                    text("Lowest projected cash balance")
+                        .color(p.muted)
+                        .width(Length::Fill),
+                    text(self.money(low.scenario)).font(design::SEMIBOLD),
+                    text(low.date.format("%b %e").to_string()).color(p.muted),
                 ]
-                .spacing(16),
+                .spacing(8),
             );
         }
+        if !ledger.settings.hide && !points.is_empty() {
+            outlook = outlook.push(
+                iced::widget::canvas(chart::Forecast {
+                    points,
+                    accent: p.accent,
+                })
+                .width(Length::Fill)
+                .height(145),
+            );
+        }
+        let item_row = |label: String, amount: String, actions: Element<'a, Message>| {
+            row![
+                text(label).width(Length::Fill),
+                text(amount).font(design::SEMIBOLD),
+                actions
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+        };
+        let mut assets = column![].spacing(8);
+        if ledger.assets.is_empty() {
+            assets = assets.push(text("No assets recorded.").color(p.muted));
+        }
+        for asset in &ledger.assets {
+            let last = asset
+                .valuations
+                .iter()
+                .filter(|value| value.date <= date)
+                .max_by_key(|value| value.date)
+                .map_or(0, |value| value.amount);
+            assets = assets.push(item_row(
+                asset.name.clone(),
+                self.money(last),
+                design::link("Revalue", Message::New("Valuation")),
+            ));
+        }
+        let mut debt = column![].spacing(8);
+        if ledger.debt_plans.is_empty() {
+            debt = debt.push(text("No debt payment plans.").color(p.muted));
+        }
+        for plan in &ledger.debt_plans {
+            debt = debt.push(item_row(
+                plan.name.clone(),
+                self.money(plan.amount),
+                design::link("Remove", Message::Delete("debtPlans", plan.id.clone())),
+            ));
+        }
+        let mut statements = column![].spacing(8);
+        if ledger.reconciliations.is_empty() {
+            statements = statements.push(text("No reconciled statements.").color(p.muted));
+        }
+        for statement in &ledger.reconciliations {
+            statements = statements.push(item_row(
+                format!(
+                    "{} · {}",
+                    label_for(ledger, &statement.account),
+                    statement.date
+                ),
+                self.money(statement.balance),
+                design::link(
+                    "Reopen",
+                    Message::Delete("reconciliations", statement.id.clone()),
+                ),
+            ));
+        }
+        let mut closes = column![].spacing(8);
+        if ledger.month_closes.is_empty() {
+            closes = closes.push(text("No month-close snapshots.").color(p.muted));
+        }
+        for close in &ledger.month_closes {
+            closes = closes.push(item_row(
+                close.period.clone(),
+                self.money(close.income - close.expense),
+                row![
+                    design::link("Excel", Message::WriteMonth(close.id.clone(), "xlsx")),
+                    design::link("PDF", Message::WriteMonth(close.id.clone(), "pdf"))
+                ]
+                .spacing(6)
+                .into(),
+            ));
+        }
+        column![
+            design::title("Planning workspace"),
+            design::panel("90-day cash forecast", None, outlook),
+            row![
+                design::panel(
+                    "Assets",
+                    Some(design::link("Add asset", Message::New("Asset"))),
+                    assets
+                ),
+                design::panel(
+                    "Debt plans",
+                    Some(design::link("Add plan", Message::New("Debt plan"))),
+                    debt
+                )
+            ]
+            .spacing(16),
+            row![
+                design::panel(
+                    "Statements",
+                    Some(design::link("Reconcile", Message::New("Reconcile"))),
+                    statements
+                ),
+                design::panel(
+                    "Month close",
+                    Some(design::link("Close month", Message::New("Month close"))),
+                    closes
+                )
+            ]
+            .spacing(16),
+        ]
+        .spacing(17)
+        .into()
+    }
+    fn plan<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
+        let mut content = column![
+            design::title("Plan"),
+            row![
+                design::secondary("Schedule").on_press(Message::New("Schedule")),
+                design::secondary("Confirm due item").on_press(Message::New("Confirm schedule")),
+                design::secondary("Budget").on_press(Message::New("Budget")),
+                design::secondary("Savings goal").on_press(Message::New("Savings goal")),
+                design::secondary("Contribution").on_press(Message::New("Contribution")),
+                design::secondary("Project").on_press(Message::New("Project")),
+            ]
+            .spacing(10),
+        ]
+        .spacing(16);
         content = content.push(text("Scheduled bills and income").size(24));
         for bill in &ledger.bills {
             content = content.push(
@@ -1858,23 +2218,6 @@ impl App {
                 .spacing(12),
             );
         }
-        content = content.push(text("Month-close snapshots").size(24));
-        for close in &ledger.month_closes {
-            content = content.push(
-                row![
-                    text(format!(
-                        "{} · {} cash flow · {} net worth",
-                        close.period,
-                        self.money(close.income - close.expense),
-                        self.money(close.net_worth)
-                    ))
-                    .width(Length::Fill),
-                    button("Excel").on_press(Message::WriteMonth(close.id.clone(), "xlsx")),
-                    button("PDF").on_press(Message::WriteMonth(close.id.clone(), "pdf"))
-                ]
-                .spacing(10),
-            );
-        }
         content.into()
     }
     fn filters<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
@@ -1937,7 +2280,7 @@ impl App {
             r.push(button(text(&p.name)).on_press(Message::SelectReport(p.id.clone())))
         });
         let mut content = column![
-            text("Reports").size(36),
+            design::title("Reports"),
             tabs,
             report_list,
             self.filters(ledger),
@@ -1964,7 +2307,11 @@ impl App {
                     if chart == "metric" {
                         widget = widget
                             .push(text(self.money(cells.iter().map(|c| c.amount).sum())).size(28));
-                        return container(widget).padding(14).width(Length::Fill).into();
+                        return container(widget)
+                            .padding(18)
+                            .width(Length::Fill)
+                            .style(design::panel_surface)
+                            .into();
                     }
                     if !ledger.settings.hide
                         && matches!(chart, "line" | "bar" | "donut" | "stacked bar")
@@ -2031,6 +2378,7 @@ impl App {
                         ))
                         .padding(14)
                         .width(Length::Fill)
+                        .style(design::panel_surface)
                         .into();
                     }
                     let max = cells
@@ -2073,7 +2421,11 @@ impl App {
                 }
                 Err(error) => widget = widget.push(text(error)),
             }
-            container(widget).padding(14).width(Length::Fill).into()
+            container(widget)
+                .padding(18)
+                .width(Length::Fill)
+                .style(design::panel_surface)
+                .into()
         };
         if let Some(saved) = ledger.reports.iter().find(|r| r.id == self.report) {
             content =
@@ -2138,7 +2490,7 @@ impl App {
     }
     fn data<'a>(&'a self, ledger: &'a Ledger) -> Element<'a, Message> {
         let mut view = column![
-            text("Settings").size(36),
+            design::title("Settings"),
             text("Data and backups").size(24),
             row![
                 button("Encrypted backup").on_press(Message::New("Encrypted backup")),
@@ -2171,6 +2523,9 @@ impl App {
             text("Favorites").size(24),
         ]
         .spacing(16);
+        if self.personal.is_none() {
+            view = view.push(design::secondary("Open sample ledger").on_press(Message::OpenSample));
+        }
         for favorite in &ledger.favorites {
             view = view.push(
                 row![
@@ -2208,9 +2563,20 @@ impl App {
         view.into()
     }
     fn form_view<'a>(&'a self, ledger: &'a Ledger, form: &'a Form) -> Element<'a, Message> {
-        let mut content = iced::widget::column![text(form.kind).size(32)]
-            .spacing(13)
-            .max_width(700);
+        let p = self.palette();
+        let editing = ledger.transactions.iter().any(|t| t.id == form.id);
+        let title = match (form.kind, editing) {
+            ("Entry", true) => "Edit entry",
+            ("Entry", false) => "New entry",
+            (title, _) => title,
+        };
+        let mut content = iced::widget::column![row![
+            design::section(title).size(28).width(Length::Fill),
+            design::secondary(design::icon("close", 18., p.ink)).on_press(Message::Cancel)
+        ]
+        .align_y(Alignment::Center)]
+        .spacing(13)
+        .max_width(700);
         let input = |field, caption| field_ui(form, field, caption);
         let picker = |field, caption, options| select_ui(form, field, caption, options);
         let accounts = || account_choices(ledger);
@@ -2251,20 +2617,48 @@ impl App {
         };
         content = match form.kind {
             "Entry" => {
-                let mut kinds = choices(&["expense", "income", "transfer", "refund"]);
-                if form.get("type") == "refund" {
-                    kinds.swap(0, 3);
-                }
-                content = content.push(picker("type", "Entry type", kinds)).push(
-                    row![
-                        value(),
-                        picker("currency", "Currency", choices(&["EGP", "USD"]))
-                    ]
-                    .spacing(12),
-                );
-                if !ledger.favorites.is_empty()
-                    && !ledger.transactions.iter().any(|t| t.id == form.id)
-                {
+                let selected = form.get("type");
+                let segment = |kind: &'static str, label| {
+                    design::segment(
+                        label,
+                        selected == kind,
+                        Message::FormField("type", kind.into()),
+                    )
+                };
+                let tabs = row![
+                    segment("expense", "Expense"),
+                    segment("income", "Income"),
+                    segment("transfer", "Transfer"),
+                    segment("refund", "Refund")
+                ]
+                .spacing(3);
+                let amount = column![
+                    text("Amount").size(15).color(p.muted),
+                    text_input("0.00", form.get("amount"))
+                        .size(35)
+                        .font(design::SEMIBOLD)
+                        .on_input(|amount| Message::FormField("amount", amount))
+                        .padding([8, 11])
+                        .style(design::field)
+                ]
+                .spacing(4)
+                .width(Length::Fill);
+                content = content
+                    .push(
+                        container(tabs)
+                            .padding(3)
+                            .style(move |_| design::box_style(p.bg, p.border, 10.)),
+                    )
+                    .push(
+                        row![
+                            amount,
+                            container(picker("currency", "Currency", choices(&["EGP", "USD"])))
+                                .width(142)
+                        ]
+                        .spacing(13)
+                        .align_y(Alignment::End),
+                    );
+                if !ledger.favorites.is_empty() && !editing {
                     content = content.push(
                         pick_list(
                             named_choices(&ledger.favorites, |f| (&f.id, &f.name)),
@@ -2288,7 +2682,7 @@ impl App {
                 }
                 content = content
                     .push(row![account(), date()].spacing(12))
-                    .push(name());
+                    .push(input("name", "Description"));
                 match form.get("type") {
                     "transfer" => {
                         content = content.push(picker(
@@ -2320,7 +2714,8 @@ impl App {
                                 row![
                                     input("search category", "Find a category"),
                                     category(),
-                                    button("New category").on_press(Message::NewEntryCategory)
+                                    design::secondary("New category")
+                                        .on_press(Message::NewEntryCategory)
                                 ]
                                 .spacing(12),
                             )
@@ -2509,6 +2904,7 @@ impl App {
                 .push(date())
                 .push(input("amount", "Statement closing balance"))
                 .push(text("Enter a negative balance for debt owed.")),
+            "Review note" => content.push(note()),
             "Month close" => {
                 content = content.push(date()).push(note());
                 for (field, label) in CLOSE_CHECKS {
@@ -2680,6 +3076,7 @@ impl App {
             _ => content,
         };
         let (action, label) = match form.kind {
+            "Entry" => (Message::Save, "Save entry"),
             "Encrypted backup" => (Message::Write("Encrypted backup"), "Download encrypted"),
             "Map statement" => (Message::Save, "Review statement"),
             "Import statement" => (Message::Save, "Import selected rows"),
@@ -2689,8 +3086,9 @@ impl App {
         content
             .push(
                 row![
-                    button(label).on_press(action),
-                    button("Cancel").on_press(Message::Cancel)
+                    Space::with_width(Length::Fill),
+                    design::secondary("Cancel").on_press(Message::Cancel),
+                    design::primary(text(label).font(design::SEMIBOLD)).on_press(action)
                 ]
                 .spacing(12),
             )
@@ -2762,7 +3160,8 @@ fn field_ui<'a>(
         text(caption).size(15),
         text_input(caption, form.get(field))
             .on_input(move |value| Message::FormField(field, value))
-            .padding(8)
+            .padding([9, 11])
+            .style(design::field)
     ]
     .spacing(4)
     .width(Length::Fill)
@@ -2778,7 +3177,8 @@ fn password_ui<'a>(
         text_input(caption, form.get(field))
             .secure(true)
             .on_input(move |value| Message::FormField(field, value))
-            .padding(8)
+            .padding([9, 11])
+            .style(design::field)
     ]
     .spacing(4)
     .width(Length::Fill)
@@ -2801,6 +3201,8 @@ fn select_ui<'a>(
             choice.value
         ))
         .placeholder(caption)
+        .padding([9, 11])
+        .style(design::select)
         .width(Length::Fill)
     ]
     .spacing(4)
@@ -2857,12 +3259,7 @@ fn label_for(ledger: &Ledger, id: &str) -> String {
             }
         })
 }
-fn metric(label: &str, value: String) -> Element<'_, Message> {
-    container(column![text(label).size(15), text(value).size(25)].spacing(6))
-        .padding(14)
-        .width(Length::Fill)
-        .into()
-}
+
 async fn pick_file(kind: &str) -> Result<Option<String>> {
     let extension = if kind == "Statement" { "csv" } else { "json" };
     let Some(file) = rfd::AsyncFileDialog::new()
@@ -2892,4 +3289,47 @@ async fn save_file(extension: &str, bytes: Vec<u8>) -> Result<Option<PathBuf>> {
     let path = file.path().to_path_buf();
     std::fs::write(&path, bytes).map_err(stringify)?;
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creating_a_category_keeps_an_entry_draft_and_writes_only_personal_data() {
+        let path = std::env::temp_dir().join(format!("mizan-ui-{}.sqlite3", id()));
+        {
+            let mut app = App::from_store(Store::at(path.clone()));
+            assert!(app.personal.is_some());
+            assert!(!app.ledger.as_ref().unwrap().transactions.is_empty());
+            let _ = app.handle(Message::OpenPersonal).unwrap();
+            assert!(app.ledger.as_ref().unwrap().transactions.is_empty());
+            let _ = app.handle(Message::New("Entry")).unwrap();
+            let _ = app
+                .handle(Message::FormField("amount", "25.30".into()))
+                .unwrap();
+            let _ = app
+                .handle(Message::FormField("name", "Native entry".into()))
+                .unwrap();
+            let _ = app.handle(Message::NewEntryCategory).unwrap();
+            let _ = app
+                .handle(Message::FormField("name", "Pet supplies".into()))
+                .unwrap();
+            let _ = app.handle(Message::Save).unwrap();
+            assert_eq!(app.form.as_ref().unwrap().get("amount"), "25.30");
+            let _ = app.handle(Message::Save).unwrap();
+            let _ = app.handle(Message::OpenSample).unwrap();
+            let _ = app.handle(Message::OpenPersonal).unwrap();
+            let (_, saved) = Store::at(path.clone()).unwrap();
+            assert_eq!(saved.transactions.len(), 1);
+            let entry = &saved.transactions[0];
+            assert_eq!(entry.name, "Native entry");
+            assert_eq!(entry.amount, 2530);
+            assert!(saved
+                .categories
+                .iter()
+                .any(|c| Some(&c.id) == entry.category.as_ref() && c.name == "Pet supplies"));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }

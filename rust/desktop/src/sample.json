@@ -1,0 +1,512 @@
+{
+  "date": "2026-11-30",
+  "ledger": {
+    "version": 1,
+    "settings": {
+      "currency": "EGP",
+      "dateStyle": "short",
+      "theme": "system",
+      "startDay": 1,
+      "hide": false
+    },
+    "accounts": [
+      {
+        "id": "checking",
+        "name": "Everyday checking",
+        "type": "checking",
+        "opening": 192682
+      },
+      {
+        "id": "credit",
+        "name": "Credit card",
+        "type": "card",
+        "opening": 0
+      },
+      {
+        "id": "savings",
+        "name": "Savings",
+        "type": "savings",
+        "opening": 360000
+      }
+    ],
+    "categories": [
+      {
+        "id": "home",
+        "name": "Housing",
+        "icon": "house",
+        "type": "expense",
+        "color": 0,
+        "archived": false
+      },
+      {
+        "id": "groceries",
+        "name": "Groceries",
+        "icon": "basket",
+        "type": "expense",
+        "color": 1,
+        "archived": false
+      },
+      {
+        "id": "food",
+        "name": "Food & drink",
+        "icon": "coffee",
+        "type": "expense",
+        "color": 2,
+        "archived": false
+      },
+      {
+        "id": "transport",
+        "name": "Transport",
+        "icon": "train",
+        "type": "expense",
+        "color": 3,
+        "archived": false
+      },
+      {
+        "id": "shopping",
+        "name": "Shopping",
+        "icon": "bag",
+        "type": "expense",
+        "color": 4,
+        "archived": false
+      },
+      {
+        "id": "bills",
+        "name": "Bills & utilities",
+        "icon": "bolt",
+        "type": "expense",
+        "color": 5,
+        "archived": false
+      },
+      {
+        "id": "leisure",
+        "name": "Leisure",
+        "icon": "ticket",
+        "type": "expense",
+        "color": 6,
+        "archived": false
+      },
+      {
+        "id": "travel",
+        "name": "Travel",
+        "icon": "plane",
+        "type": "expense",
+        "color": 7,
+        "archived": false
+      },
+      {
+        "id": "other",
+        "name": "Other",
+        "icon": "grid",
+        "type": "expense",
+        "color": 0,
+        "archived": false
+      },
+      {
+        "id": "salary",
+        "name": "Salary",
+        "icon": "wallet",
+        "type": "income",
+        "color": 1,
+        "archived": false
+      },
+      {
+        "id": "freelance",
+        "name": "Freelance",
+        "icon": "briefcase",
+        "type": "income",
+        "color": 2,
+        "archived": false
+      },
+      {
+        "id": "other-income",
+        "name": "Other income",
+        "icon": "grid",
+        "type": "income",
+        "color": 3,
+        "archived": false
+      },
+      {
+        "id": "health",
+        "name": "Health & pharmacy",
+        "icon": "plus",
+        "type": "expense",
+        "color": 4,
+        "archived": false
+      },
+      {
+        "id": "personal-care",
+        "name": "Personal care",
+        "icon": "bag",
+        "type": "expense",
+        "color": 5,
+        "archived": false
+      },
+      {
+        "id": "household",
+        "name": "Household supplies",
+        "icon": "house",
+        "type": "expense",
+        "color": 6,
+        "archived": false
+      },
+      {
+        "id": "fuel-car",
+        "name": "Fuel & car",
+        "icon": "train",
+        "type": "expense",
+        "color": 7,
+        "archived": false
+      },
+      {
+        "id": "phone-internet",
+        "name": "Phone & internet",
+        "icon": "bolt",
+        "type": "expense",
+        "color": 0,
+        "archived": false
+      },
+      {
+        "id": "subscriptions",
+        "name": "Subscriptions",
+        "icon": "clock",
+        "type": "expense",
+        "color": 1,
+        "archived": false
+      },
+      {
+        "id": "education",
+        "name": "Education",
+        "icon": "briefcase",
+        "type": "expense",
+        "color": 2,
+        "archived": false
+      },
+      {
+        "id": "work-expenses",
+        "name": "Work expenses",
+        "icon": "briefcase",
+        "type": "expense",
+        "color": 3,
+        "archived": false
+      },
+      {
+        "id": "family",
+        "name": "Family & childcare",
+        "icon": "house",
+        "type": "expense",
+        "color": 4,
+        "archived": false
+      },
+      {
+        "id": "pets",
+        "name": "Pets",
+        "icon": "grid",
+        "type": "expense",
+        "color": 5,
+        "archived": false
+      },
+      {
+        "id": "insurance",
+        "name": "Insurance",
+        "icon": "lock",
+        "type": "expense",
+        "color": 6,
+        "archived": false
+      },
+      {
+        "id": "gifts",
+        "name": "Gifts",
+        "icon": "bag",
+        "type": "expense",
+        "color": 7,
+        "archived": false
+      },
+      {
+        "id": "donations",
+        "name": "Donations",
+        "icon": "wallet",
+        "type": "expense",
+        "color": 0,
+        "archived": false
+      },
+      {
+        "id": "taxes-fees",
+        "name": "Taxes & fees",
+        "icon": "card",
+        "type": "expense",
+        "color": 1,
+        "archived": false
+      },
+      {
+        "id": "bonus",
+        "name": "Bonus",
+        "icon": "wallet",
+        "type": "income",
+        "color": 2,
+        "archived": false
+      },
+      {
+        "id": "business-income",
+        "name": "Business income",
+        "icon": "briefcase",
+        "type": "income",
+        "color": 3,
+        "archived": false
+      },
+      {
+        "id": "rental-income",
+        "name": "Rental income",
+        "icon": "house",
+        "type": "income",
+        "color": 4,
+        "archived": false
+      },
+      {
+        "id": "investment-income",
+        "name": "Interest & dividends",
+        "icon": "insights",
+        "type": "income",
+        "color": 5,
+        "archived": false
+      },
+      {
+        "id": "pension-benefits",
+        "name": "Pension & benefits",
+        "icon": "wallet",
+        "type": "income",
+        "color": 6,
+        "archived": false
+      },
+      {
+        "id": "gifts-received",
+        "name": "Gifts received",
+        "icon": "bag",
+        "type": "income",
+        "color": 7,
+        "archived": false
+      }
+    ],
+    "transactions": [
+      {
+        "id": "demo-0",
+        "name": "Sunday market",
+        "type": "expense",
+        "amount": 6840,
+        "category": "groceries",
+        "account": "checking",
+        "date": "2026-11-30",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-1",
+        "name": "Corner coffee",
+        "type": "expense",
+        "amount": 1250,
+        "category": "food",
+        "account": "credit",
+        "date": "2026-11-29",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-2",
+        "name": "Metro pass",
+        "type": "expense",
+        "amount": 4200,
+        "category": "transport",
+        "account": "checking",
+        "date": "2026-11-28",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-3",
+        "name": "Studio invoice",
+        "type": "income",
+        "amount": 48000,
+        "category": "freelance",
+        "account": "checking",
+        "date": "2026-11-27",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-4",
+        "name": "Bookshop",
+        "type": "expense",
+        "amount": 3450,
+        "category": "shopping",
+        "account": "credit",
+        "date": "2026-11-26",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-5",
+        "name": "Dinner at Lupa",
+        "type": "expense",
+        "amount": 8600,
+        "category": "food",
+        "account": "credit",
+        "date": "2026-11-25",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-6",
+        "name": "Weekly groceries",
+        "type": "expense",
+        "amount": 10655,
+        "category": "groceries",
+        "account": "checking",
+        "date": "2026-11-24",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-7",
+        "name": "Internet",
+        "type": "expense",
+        "amount": 6500,
+        "category": "bills",
+        "account": "checking",
+        "date": "2026-11-23",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-8",
+        "name": "Train to the coast",
+        "type": "expense",
+        "amount": 6200,
+        "category": "transport",
+        "account": "credit",
+        "date": "2026-11-22",
+        "note": "",
+        "project": "coast"
+      },
+      {
+        "id": "demo-9",
+        "name": "Household supplies",
+        "type": "expense",
+        "amount": 5180,
+        "category": "shopping",
+        "account": "checking",
+        "date": "2026-11-21",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-10",
+        "name": "City cinema",
+        "type": "expense",
+        "amount": 2800,
+        "category": "leisure",
+        "account": "credit",
+        "date": "2026-11-18",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-11",
+        "name": "Monthly rent",
+        "type": "expense",
+        "amount": 124000,
+        "category": "home",
+        "account": "checking",
+        "date": "2026-11-15",
+        "note": "",
+        "project": ""
+      },
+      {
+        "id": "demo-12",
+        "name": "Paycheck",
+        "type": "income",
+        "amount": 372000,
+        "category": "salary",
+        "account": "checking",
+        "date": "2026-11-10",
+        "note": "",
+        "project": ""
+      }
+    ],
+    "bills": [
+      {
+        "id": "rent",
+        "name": "Apartment rent",
+        "kind": "bill",
+        "amount": 124000,
+        "start": "2026-12-03",
+        "interval": "monthly",
+        "category": "home",
+        "account": "checking"
+      },
+      {
+        "id": "music",
+        "name": "Music subscription",
+        "kind": "subscription",
+        "amount": 1099,
+        "start": "2026-12-06",
+        "interval": "monthly",
+        "category": "leisure",
+        "account": "credit"
+      },
+      {
+        "id": "paycheck",
+        "name": "Paycheck",
+        "kind": "paycheck",
+        "amount": 372000,
+        "start": "2026-12-08",
+        "interval": "monthly",
+        "category": "salary",
+        "account": "checking"
+      }
+    ],
+    "budgets": [
+      {
+        "id": "overall",
+        "category": "",
+        "amount": 240000
+      },
+      {
+        "id": "groceries-budget",
+        "category": "groceries",
+        "amount": 32000
+      },
+      {
+        "id": "food-budget",
+        "category": "food",
+        "amount": 18000
+      }
+    ],
+    "goals": [
+      {
+        "id": "buffer",
+        "name": "Emergency fund",
+        "target": 600000,
+        "date": "2027-06-01",
+        "contributions": [
+          {
+            "id": "starter",
+            "amount": 360000,
+            "date": "2026-11-20"
+          }
+        ]
+      }
+    ],
+    "projects": [
+      {
+        "id": "coast",
+        "name": "Weekend on the coast",
+        "budget": 50000,
+        "note": ""
+      }
+    ],
+    "favorites": [],
+    "notes": {},
+    "categoryCatalog": 1,
+    "accountCatalog": 1
+  }
+}
