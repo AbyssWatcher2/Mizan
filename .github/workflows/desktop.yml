@@ -1,0 +1,60 @@
+name: Build Mizan for Windows
+
+on:
+  push:
+    branches: [main, mizan-v1]
+    paths: ['rust/**', 'Cargo.*', 'rust-toolchain.toml', 'packaging/**', '.github/workflows/desktop.yml']
+  pull_request:
+    branches: [main]
+    paths: ['rust/**', 'Cargo.*', 'rust-toolchain.toml', 'packaging/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked -p mizan
+      - name: Package the Windows installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Push-Location packaging
+          & $nsis installer.nsi
+          $status = $LASTEXITCODE
+          Pop-Location
+          if ($status -ne 0) { exit $status }
+      - name: Test installation and upgrade
+        shell: pwsh
+        run: |
+          $appDir = Join-Path $env:RUNNER_TEMP 'Mizan installer test'
+          $data = Join-Path $env:RUNNER_TEMP 'mizan-smoke.sqlite3'
+          $exe = Join-Path $appDir 'mizan.exe'
+          $setup = (Resolve-Path 'packaging/Mizan-Setup.exe').Path
+          function Install-Mizan {
+            $proc = Start-Process -FilePath $setup -ArgumentList "/S /D=$appDir" -PassThru -Wait
+            if ($proc.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Mizan setup did not install the executable.' }
+          }
+          function Test-Mizan($mode) {
+            $proc = Start-Process -FilePath $exe -ArgumentList "--smoke-test $mode `"$data`"" -PassThru -Wait
+            if ($proc.ExitCode -ne 0) { throw "Installed Mizan failed its $mode smoke test." }
+          }
+          Install-Mizan
+          Test-Mizan 'create'
+          Install-Mizan
+          Test-Mizan 'verify'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Mizan-Windows
+          path: packaging/Mizan-Setup.exe
+          if-no-files-found: error

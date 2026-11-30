@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'dist/**'
+      - 'rust/core/**'
+      - 'scripts/build-web.sh'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
       - 'test/**'
       - 'package.json'
       - '.github/workflows/pages.yml'
@@ -29,14 +33,20 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+      - name: Build the shared ledger engine
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          cargo test --locked -p mizan-core
+          ./scripts/build-web.sh
       - run: npm run build
       - run: npm test
       - name: Version the app files and offline cache
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           sed -i "1s/';$/-${GITHUB_SHA}';/" dist/sw.js
-          for file in app.js model.js style.css backup.js; do
-            sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js
+          for file in app.js model.js style.css backup.js workspace.js v1-storage.js engine/mizan_core.js engine/mizan_core_bg.wasm; do
+            sed -i "s|\./$file|./$file?v=${GITHUB_SHA}|g" dist/index.html dist/app.js dist/sw.js dist/workspace.js dist/engine/mizan_core.js
           done
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

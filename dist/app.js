@@ -1,6 +1,8 @@
 import { palette, currencies, accountTypes, intervals, uid, today, asDate, monthKey, moveMonth, cycleKey, inCycle, minor, emptyLedger, demoLedger, accountBalance, categoryParts, summarize, addDays, billOccurrences, validLedger, entryCurrencyOptions, enteredAmount, exchangeRate, convertAmount, hasLedgerAmounts, upgradeLedger } from './model.js';
 import { readBackup, isEncryptedBackup, encryptBackup, decryptBackup } from './backup.js';
 
+import {emptyExtras, workspace} from './workspace.js';
+import {openLedgerDatabase, readLedgerDatabase, writeLedgerDatabase} from './v1-storage.js';
 if (window.top !== window.self) {
   document.body.textContent = 'Open Mizan directly to use your ledger.';
   throw new Error('Mizan cannot open inside a frame.');
@@ -44,22 +46,44 @@ function readStorage(key) {
   try { return localStorage.getItem(key); } catch { readError = true; return null; }
 }
 let storedSnapshot = readStorage(storageKey);
+let database;
+let changes;
+let engine;
+if (globalThis.indexedDB) {
+  try {
+    const module = await import('./engine/mizan_core.js');
+    await module.default();
+    engine = module.calculate;
+    const opened = await openLedgerDatabase(storedSnapshot);
+    database = opened.db;
+    storedSnapshot = opened.raw;
+    if (globalThis.BroadcastChannel) changes = new BroadcastChannel('mizan-ledger-changes');
+  } catch (error) {
+    console.warn('Mizan desktop-compatible features could not start.',error);
+  }
+}
+function calc(query, source = ledger) {
+  if (!engine) throw new Error('Mizan’s reporting engine is not loaded.');
+  return JSON.parse(engine(JSON.stringify(source),JSON.stringify(query)));
+}
+let selectedEntryIds;
 function loadPersonal(raw) {
   if (raw === null) return emptyLedger();
   try {
     const parsed = JSON.parse(raw);
+    if (engine) return emptyExtras(upgradeLedger(calc({op:'validate'},parsed)));
     if (validLedger(parsed)) return upgradeLedger(parsed);
   } catch { /* Preserve unreadable data until the owner explicitly replaces it. */ }
   readError = true;
   return emptyLedger();
 }
 
-let personal = loadPersonal(storedSnapshot);
-let demo = demoLedger();
-let mode = readStorage(modeKey) === 'personal' || readStorage(storageKey) ? 'personal' : 'demo';
+let personal = emptyExtras(loadPersonal(storedSnapshot));
+let demo = emptyExtras(demoLedger());
+let mode = readStorage(modeKey) === 'personal' || storedSnapshot ? 'personal' : 'demo';
 let ledger = mode === 'demo' ? demo : personal;
-const views = ['home','activity','accounts','plan','insights','settings'];
-const titles = { home:'Overview',activity:'Activity',accounts:'Accounts',plan:'Plan',insights:'Insights',settings:'Settings' };
+const views = ['home','activity','accounts','plan','insights','settings',...(engine ? ['reports','finance'] : [])];
+const titles = { home:'Overview',activity:'Activity',accounts:'Accounts',plan:'Plan',insights:'Insights',settings:'Settings',reports:'Reports',finance:'Planning workspace' };
 let view = views.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 const planTabs = { bills:'Bills & subscriptions', budgets:'Budgets', goals:'Savings goals', projects:'Trips & projects' };
 let plan = 'bills';
@@ -73,7 +97,8 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.textContent = ''; }, 3200);
 }
 async function save(next, message, replaceUnreadable = false, expected = storedSnapshot) {
-  if (!validLedger(next)) throw new Error('The change conflicts with an existing entry. Check the amount, date, or linked records.');
+  if (engine) next = calc({op:'validate'},next);
+  else if (!validLedger(next)) throw new Error('The change conflicts with an existing entry. Check the amount, date, or linked records.');
   if (mode === 'personal' || replaceUnreadable) {
     if (readError && !replaceUnreadable) throw new Error('Mizan could not read local storage. Restore a backup to replace it, or check browser storage permissions.');
     const serialized = JSON.stringify(next);
@@ -86,9 +111,15 @@ async function save(next, message, replaceUnreadable = false, expected = storedS
       catch { throw new Error('Mizan could not save to this browser. Check storage permissions or available space.'); }
       storedSnapshot = serialized;
     };
-    const locks = globalThis.navigator?.locks;
-    if (locks) await locks.request(storageKey,commit);
-    else commit();
+    if (database) {
+      await writeLedgerDatabase(database,expected,serialized);
+      storedSnapshot = serialized;
+      changes?.postMessage('saved');
+    } else {
+      const locks = globalThis.navigator?.locks;
+      if (locks) await locks.request(storageKey,commit);
+      else commit();
+    }
     personal = next;
     mode = 'personal';
     readError = false;
@@ -107,18 +138,19 @@ function changeMode(next) {
   period = cycleKey(today(), ledger.settings.startDay);
   go('home');
 }
-function syncPersonalLedger() {
+async function syncPersonalLedger() {
   try {
-    const raw = localStorage.getItem(storageKey);
+    const raw = database ? await readLedgerDatabase(database) : localStorage.getItem(storageKey);
     if (raw === storedSnapshot) return;
     const updated = raw === null ? null : JSON.parse(raw);
-    if (!validLedger(updated)) return;
+    if (!updated || (!engine && !validLedger(updated))) return;
+    const normalized = engine ? calc({op:'validate'},updated) : updated;
     if (mode === 'personal' && (dialog.open || document.querySelector('[data-update-dirty]'))) {
       notify('The ledger changed in another tab. Copy any unfinished edits before reopening this form.');
       return;
     }
     storedSnapshot = raw;
-    personal = upgradeLedger(updated);
+    personal = emptyExtras(upgradeLedger(normalized));
     readError = false;
     if (mode === 'personal') {
       ledger = personal;
@@ -128,10 +160,12 @@ function syncPersonalLedger() {
   } catch { /* Preserve the local ledger if the incoming data cannot be read. */ }
 }
 window.addEventListener('storage', event => {
-  if (event.key === storageKey) syncPersonalLedger();
+  if (!database && event.key === storageKey) void syncPersonalLedger();
 });
+changes?.addEventListener('message',() => { void syncPersonalLedger(); });
 function go(next) {
   if (view !== next) window.scrollTo(0, 0);
+  if (next !== 'activity') selectedEntryIds = undefined;
   view = next;
   history.replaceState(null, '', `#${view}`);
   render();
@@ -290,10 +324,10 @@ function render() {
   reloadWhenReady();
   document.documentElement.dataset.theme = ledger.settings.theme;
   document.title = `Mizan — ${titles[view]}`;
-  const screens = {home:homePage,activity:activityPage,accounts:accountsPage,plan:planPage,insights:insightsPage,settings:settingsPage};
+  const screens = {home:homePage,activity:activityPage,accounts:accountsPage,plan:planPage,insights:insightsPage,settings:settingsPage,reports:financeWorkspace.reportsPage,finance:financeWorkspace.planning};
   const sharedNotice = readError && mode === 'personal' ? `<div class="demo"><p>${icon('info',16)}Local data could not be read.</p>${button('Data settings','go','link-btn','',dataView('settings'))}</div>` : '';
   const demoNotice = mode === 'demo' ? `<div class="demo"><p>${icon('info',15)}Sample ledger · changes are temporary</p>${button('Open my ledger','personal','link-btn')}</div>` : '';
-  app.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}${button('New entry','new-entry','primary','plus')}<nav class="nav" aria-label="Main navigation">${navs.map(nav).join('')}</nav><div class="sidebar-bottom">${nav(['settings','Settings','settings'])}<p class="local-note">${icon('lock',14)} Stored on this device</p></div></aside>
+  app.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}${button('New entry','new-entry','primary','plus')}<nav class="nav" aria-label="Main navigation">${navs.map(nav).join('')}${engine ? nav(['reports','Reports','insights'])+nav(['finance','Planning workspace','plan']) : ''}</nav><div class="sidebar-bottom">${nav(['settings','Settings','settings'])}<p class="local-note">${icon('lock',14)} Stored on this device</p></div></aside>
     <header class="mobile-header">${brand()}${iconButton('Settings','go','settings',dataView('settings'))}</header>
     <main id="main">${demoNotice}${sharedNotice}${screens[view]()}</main>
     <nav class="mobile-nav" aria-label="Main navigation">${nav(navs[0])}${nav(navs[1])}${button('','new-entry','primary','plus','aria-label="New entry"')}${nav(navs[3])}${nav(navs[4])}</nav></div>`;
@@ -396,7 +430,7 @@ function categoryPicker(name, selected, {first = 'expense', attrs = 'required', 
   return `<select name="${e(name)}" ${attrs}>${overall ? option('','Overall spending',selected) : ''}${groups.join('')}</select>`;
 }
 function filteredActivity() {
-  const scope = filters.range === 'period' ? periodEntries() : ledger.transactions;
+  const scope = selectedEntryIds ? ledger.transactions.filter(entry=>selectedEntryIds.has(entry.id)) : filters.range === 'period' ? periodEntries() : ledger.transactions;
   const query = filters.q.trim().toLowerCase();
   return sortEntries(scope.filter(entry => {
     const terms = [entry.name,entry.note,entryCategory(entry),acc(entry.account)?.name,acc(entry.to)?.name].join(' ').toLowerCase();
@@ -460,7 +494,7 @@ function budgetWatch(totals) {
 function planPage() {
   const tabs = Object.entries(planTabs).map(([key,title]) => `<button id="tab-${key}" type="button" data-action="open-plan" data-plan="${key}" role="tab" aria-controls="plan-content" aria-selected="${key === plan}" tabindex="${key === plan ? 0 : -1}">${e(title)}</button>`).join('');
   const pages = {bills:billsContent,budgets:budgetsContent,goals:goalsContent,projects:projectsContent};
-  return heading('Plan') + `<div class="page-stack"><div class="plan-tabs" role="tablist" aria-label="Planning sections">${tabs}</div><div class="page-stack" id="plan-content" role="tabpanel" aria-labelledby="tab-${plan}">${pages[plan]()}</div></div>`;
+  return heading('Plan',engine ? button('Planning workspace','go','secondary','','data-view="finance"') : '') + `<div class="page-stack"><div class="plan-tabs" role="tablist" aria-label="Planning sections">${tabs}</div><div class="page-stack" id="plan-content" role="tabpanel" aria-labelledby="tab-${plan}">${pages[plan]()}</div></div>`;
 }
 function billLine({bill,due,entry}) {
   return `<div class="bill-row"><div class="item-row">${rowIcon(entry ? 'check' : bill.kind === 'paycheck' ? 'wallet' : 'clock')}
@@ -535,7 +569,7 @@ function insightsPage() {
   const trend = Array.from({length:6},(_,index) => moveMonth(period,index-5)).map(key => [key,summarize(ledger,periodEntries(key))]);
   const max = Math.max(1,...trend.flatMap(([,totals]) => [totals.income,Math.abs(totals.expense)]));
   const bars = trend.map(([key,totals]) => `<div class="trend-month"><div class="trend-bars" aria-hidden="true"><i style="height:${ledger.settings.hide ? 0 : 100 * totals.income / max}%"></i><i style="height:${ledger.settings.hide ? 0 : 100 * Math.abs(totals.expense) / max}%"></i></div>${button(monthText(key,false).split(' ')[0],'set-period','link-btn','',`data-date="${key}" aria-label="${e(`${monthText(key)}, income ${money(totals.income)}, expenses ${money(totals.expense)}`)}"`)}</div>`).join('');
-  return heading('Insights',periodControl()) + `<div class="page-stack">${cashHero(entries,current)}
+  return heading('Insights',periodControl()+(engine ? button('Reports','go','secondary','','data-view="reports"') : '')) + `<div class="page-stack">${cashHero(entries,current)}
     ${panel('Six-period trend',`<div class="trend-legend"><span><i></i>Income</span><span><i></i>Expenses</span></div><div class="trend">${bars}</div>`)}
     <div class="split-grid">${panel('Spending by category',breakdown(current,Infinity))}${panel('Income sources',sources || empty('No income recorded for this period.'))}</div>
     <div class="split-grid">${panel('Period comparison',changeRows,'',`Versus ${cycleLabel(previousKey)}`)}${panel('Biggest category changes',shiftRows)}</div>
@@ -555,7 +589,7 @@ function settingsPage() {
   const rows = ledger.categories.map(category => `<button type="button" class="item-row" data-action="edit-category" ${attrId(category.id)}>${rowIcon(category.icon)}<span><strong>${e(category.name)}</strong><small>${category.type === 'income' ? 'Income' : 'Expense'}${category.archived ? ' · Archived' : ''}</small></span>${icon('edit',16)}</button>`).join('');
   const favorites = ledger.favorites.map(item => `<div class="summary-row"><span>${e(item.name)} · ${amt(item.amount)}</span><div class="inline-actions">${idButton('Use','favorite-entry',item.id,'secondary')}${idButton('Remove','remove-favorite',item.id,'ghost')}</div></div>`).join('');
   const data = `<div class="page-stack"><p class="small muted">A full backup includes all ledger data and settings. You can protect the file with a password. CSV exports are readable by anyone with the file.</p><div class="inline-actions">
-    ${button('Download backup','backup','secondary','download')}${button('Restore backup','restore','secondary')}${button('Export CSV','csv','secondary','download')}</div></div>`;
+    ${button('Download backup','backup','secondary','download')}${button('Restore backup','restore','secondary')}${button('Export CSV','csv','secondary','download')}${engine ? financeWorkspace.settings() : ''}</div></div>`;
   const updates = `<div class="inline-actions">
     ${button('Check for updates','check-update','secondary','',!serviceWorker || updatePending || updateReady ? 'disabled' : '')}
     ${button('Reload to update','reload-update','primary','',`id="settings-update-reload" ${updateReady ? '' : 'hidden'}`)}
@@ -584,6 +618,14 @@ function formError(message) {
 async function update(mutator, message) {
   const next = structuredClone(ledger);
   mutator(next);
+  if (engine) {
+    for (const key of ['accounts','categories','transactions','bills','budgets','goals','projects','favorites','assets','debtPlans','rules','reconciliations','scenarios','reports','monthCloses']) {
+      const ids = new Set(next[key].map(item=>item.id));
+      const deleted = ledger[key].filter(item=>!ids.has(item.id)).map(item=>item.id);
+      const known = next.tombstones[key] ?? [];
+      if (deleted.length || known.length) next.tombstones[key] = [...new Set([...known,...deleted])].filter(id=>!ids.has(id));
+    }
+  }
   await save(next,message);
 }
 function put(list, item) {
@@ -634,7 +676,8 @@ function drawEntry(keepFocus = false) {
   const base = ledger.settings.currency;
   const locked = Boolean(refundOriginal || linkedRefunds(existing).length);
   const currency = draft.entryCurrency ?? (refundOriginal || values).foreign?.currency ?? base;
-  const rate = Object.hasOwn(draft,'rate') ? draft.rate : (refundOriginal || values).foreign?.rate;
+  const lastRate = engine ? sortEntries(ledger.transactions).find(entry=>entry.foreign?.currency===currency)?.foreign?.rate : undefined;
+  const rate = (Object.hasOwn(draft,'rate') ? draft.rate : (refundOriginal || values).foreign?.rate) ?? lastRate;
   const currencyField = locked
     ? `<div class="field"><span>Currency</span><strong>${e(currency)}</strong></div>`
     : label('Currency',select('entryCurrency',entryCurrencyOptions(base).map(c => [c,c]),currency));
@@ -644,7 +687,8 @@ function drawEntry(keepFocus = false) {
   const favorites = !existing && !source && !refundOriginal && ledger.favorites.length ? `<div class="inline-actions"><span class="small muted">Favorites</span>${ledger.favorites.slice(0,5).map(f => idButton(f.name,'favorite-entry',f.id,'ghost')).join('')}${ledger.favorites.length > 5 ? button('All favorites','entry-settings','link-btn') : ''}</div>` : '';
   const choices = source || refundOriginal ? '' : `<div class="entry-type" role="group" aria-label="Entry type">${[['expense','Expense'],['income','Income'],['transfer','Transfer']].map(([key,title]) => `<button type="button" data-action="entry-type" data-kind="${key}" aria-pressed="${key === type}" ${key === 'transfer' && ledger.accounts.length < 2 ? 'disabled title="Add another account to make a transfer"' : ''} ${(linkedRefunds(existing).length || existing?.billId) && key !== existing?.type ? 'disabled' : ''}>${title}</button>`).join('')}</div>`;
   const accounts = accountOptions();
-  const sourceAccount = values.account || accounts[0]?.[0];
+  const recentAccount = engine ? sortEntries(ledger.transactions)[0]?.account : undefined;
+  const sourceAccount = values.account || recentAccount || accounts[0]?.[0];
   const categoryField = type === 'transfer' ? label('To account',select('to',accounts.filter(([id]) => id !== sourceAccount),values.to,'required'))
     : type === 'refund' ? `<div class="field"><span>Original expense</span><strong>${e(refundOriginal?.name)}</strong></div>`
     : partList ? '' : label('Category',categoryPicker('category',category,{first:type,attrs:'aria-label="Category" required'}));
@@ -668,6 +712,7 @@ function drawEntry(keepFocus = false) {
     ${editingTools ? `<div class="inline-actions">${editingTools}</div>` : ''}`;
   const title = existing ? 'Edit entry' : source ? 'Confirm occurrence' : refundOriginal ? 'Record refund' : isDuplicate ? 'Duplicate entry' : 'New entry';
   showDialog(title,content,async data => {
+    if (engine && existing) calc({op:'check-edit',id:existing.id});
     const nativeAmount = positiveAmount(data.get('amount'));
     const foreignRate = currency === base ? undefined : locked ? rate : exchangeRate(data.get('exchangeRate'));
     if (currency !== base && !Number.isFinite(foreignRate)) throw new Error('Enter a positive exchange rate with up to eight decimal places.');
@@ -900,7 +945,8 @@ function downloadBackup() {
 }
 
 function previewRestore(parsed, expected) {
-  if (!validLedger(parsed)) throw new Error('This file is not a valid Mizan backup.');
+  if (engine) parsed = calc({op:'validate'},parsed);
+  else if (!validLedger(parsed)) throw new Error('This file is not a valid Mizan backup.');
   const counts = `${parsed.transactions.length} ${parsed.transactions.length === 1 ? 'entry' : 'entries'} across ${parsed.accounts.length} ${parsed.accounts.length === 1 ? 'account' : 'accounts'}`;
   confirmAction('Replace personal ledger?',`This backup contains ${counts}. Restore it on this device?`,async () => {
     await save(upgradeLedger(parsed),'Backup restored.',true,expected);
@@ -959,13 +1005,21 @@ function postBill(id, due) {
   showEntry({source:bill,due,draft:{...bill,type:bill.kind === 'paycheck' ? 'income' : 'expense',date:today()}});
 }
 function drill(kind,id) {
+  selectedEntryIds = undefined;
   filters = defaultFilters();
   if (['spending','income','cashflow'].includes(kind)) { filters.range = 'period'; filters.type = kind; }
   if ((kind === 'spending' || kind === 'income') && id) filters.category = id;
   if (kind === 'account' || kind === 'project') filters[kind] = id;
   go('activity');
 }
+const financeWorkspace = workspace({
+  e,button,panel,heading,label,select,textInput,dateInput,textArea,showDialog,empty,
+  get:()=>ledger,calc,update,render,download,money,notify,put,drop,dialog,
+  drill:ids=>{selectedEntryIds=new Set(ids);filters=defaultFilters();go('activity');},
+  snapshot:()=>storedSnapshot,replace:(next,message,expected)=>save(next,message,true,expected),
+});
 const actions = {
+  ...financeWorkspace.commands,
   'check-update': () => { void checkForUpdate(true); },
   'reload-update': reloadWhenReady,
   go: target => go(target.dataset.view),
@@ -979,7 +1033,7 @@ const actions = {
   demo: () => changeMode('demo'),
   close: () => dialog.close(),
   drill: target => drill(target.dataset.kind,target.dataset.id),
-  'clear-filters': () => { filters = defaultFilters(); render(); },
+  'clear-filters': () => { selectedEntryIds=undefined; filters = defaultFilters(); render(); },
   'edit-account': target => editAccount(target.dataset.id),
   'edit-bill': target => editBill(target.dataset.id),
   'edit-budget': target => editBudget(target.dataset.id),
@@ -1055,6 +1109,7 @@ const actions = {
   'remove-favorite': target => update(next => drop(next.favorites,target.dataset.id),'Favorite removed.'),
   'delete-entry': () => {
     const entry = entryContext.existing;
+    if (engine) calc({op:'check-edit',id:entry.id});
     const refunds = linkedRefunds(entry);
     const message = refunds.length ? `This also removes ${refunds.length} linked ${refunds.length === 1 ? 'refund' : 'refunds'}.` : entry.billId ? 'This entry will be removed from the ledger. Its occurrence can be confirmed again if still scheduled.' : 'Remove this entry from your ledger?';
     confirmAction('Delete entry?',message,async () => {
@@ -1111,8 +1166,9 @@ document.addEventListener('click', async event => {
   catch (error) { if (dialog.open) formError(error.message); else notify(error.message); }
 });
 document.addEventListener('submit', async event => {
-  if (!['dialog-form','filters','preferences','review-form'].includes(event.target.id)) return;
+  if (!['dialog-form','filters','preferences','review-form','v1-filter'].includes(event.target.id)) return;
   event.preventDefault();
+  if (event.target.id === 'v1-filter') { financeWorkspace.filter(new FormData(event.target)); return; }
   if (event.target.id === 'filters') return;
   if (event.target.id === 'review-form') return;
   try {
@@ -1151,6 +1207,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   markUnfinishedEdit(event);
   const target = event.target;
+  if (engine && target.name === 'scenario') financeWorkspace.setScenario(target.value);
   if (target.id === 'activity-range') {
     filters.range = target.value;
     render();

@@ -1,0 +1,58 @@
+use mizan_core::{Ledger, Result};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::path::PathBuf;
+
+pub struct Store {
+    db: Connection,
+    revision: i64,
+}
+impl Store {
+    pub fn open() -> Result<(Self, Ledger)> {
+        let directory = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+            .ok_or("Could not locate the local application-data folder.")?
+            .join("Mizan");
+        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        Self::at(directory.join("ledger.sqlite3"))
+    }
+    pub fn at(path: PathBuf) -> Result<(Self, Ledger)> {
+        let db = Connection::open(path).map_err(|e| e.to_string())?;
+        db.busy_timeout(std::time::Duration::from_secs(3))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL);")
+            .map_err(|e|e.to_string())?;
+        let existing = db
+            .query_row("SELECT revision,payload FROM ledger WHERE id=1", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let (revision, json) = existing.unwrap_or_else(|| (0, include_str!("starter.json").into()));
+        Ok((Self { db, revision }, Ledger::from_json(&json)?))
+    }
+    pub fn save(&mut self, ledger: &Ledger) -> Result<()> {
+        ledger.validate()?;
+        let data = serde_json::to_string(ledger).map_err(|e| e.to_string())?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let saved = tx
+            .query_row("SELECT revision FROM ledger WHERE id=1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(0);
+        if saved != self.revision {
+            return Err("Another Mizan window saved changes. Reopen the app before saving.".into());
+        }
+        tx.execute("INSERT INTO ledger(id,revision,payload) VALUES (1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload",params![saved+1,data])
+            .map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        self.revision = saved + 1;
+        Ok(())
+    }
+}

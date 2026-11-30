@@ -17,7 +17,7 @@ test('an encrypted backup requires the correct password and round-trips the ledg
 });
 
 test('oversized backups are refused before the file is read', async () => {
-  await assert.rejects(readBackup({size:8 * 1024 * 1024 + 1,text:() => assert.fail('Oversized file should not be read')}),/8 MiB/);
+  await assert.rejects(readBackup({size:48 * 1024 * 1024 + 1,text:() => assert.fail('Oversized file should not be read')}),/48 MiB/);
 });
 
 test('validation checks optional transaction fields before accepting a backup', () => {

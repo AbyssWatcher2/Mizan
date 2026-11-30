@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "settings": {
+    "currency": "EGP",
+    "dateStyle": "short",
+    "theme": "system",
+    "startDay": 1,
+    "hide": false
+  },
+  "accounts": [
+    {
+      "id": "cash",
+      "name": "Cash",
+      "type": "cash",
+      "opening": 0
+    },
+    {
+      "id": "card",
+      "name": "Credit card",
+      "type": "card",
+      "opening": 0
+    }
+  ],
+  "categories": [
+    {
+      "id": "home",
+      "name": "Housing",
+      "icon": "house",
+      "type": "expense",
+      "color": 0,
+      "archived": false
+    },
+    {
+      "id": "groceries",
+      "name": "Groceries",
+      "icon": "basket",
+      "type": "expense",
+      "color": 1,
+      "archived": false
+    },
+    {
+      "id": "food",
+      "name": "Food & drink",
+      "icon": "coffee",
+      "type": "expense",
+      "color": 2,
+      "archived": false
+    },
+    {
+      "id": "transport",
+      "name": "Transport",
+      "icon": "train",
+      "type": "expense",
+      "color": 3,
+      "archived": false
+    },
+    {
+      "id": "shopping",
+      "name": "Shopping",
+      "icon": "bag",
+      "type": "expense",
+      "color": 4,
+      "archived": false
+    },
+    {
+      "id": "bills",
+      "name": "Bills & utilities",
+      "icon": "bolt",
+      "type": "expense",
+      "color": 5,
+      "archived": false
+    },
+    {
+      "id": "leisure",
+      "name": "Leisure",
+      "icon": "ticket",
+      "type": "expense",
+      "color": 6,
+      "archived": false
+    },
+    {
+      "id": "travel",
+      "name": "Travel",
+      "icon": "plane",
+      "type": "expense",
+      "color": 7,
+      "archived": false
+    },
+    {
+      "id": "other",
+      "name": "Other",
+      "icon": "grid",
+      "type": "expense",
+      "color": 0,
+      "archived": false
+    },
+    {
+      "id": "salary",
+      "name": "Salary",
+      "icon": "wallet",
+      "type": "income",
+      "color": 1,
+      "archived": false
+    },
+    {
+      "id": "freelance",
+      "name": "Freelance",
+      "icon": "briefcase",
+      "type": "income",
+      "color": 2,
+      "archived": false
+    },
+    {
+      "id": "other-income",
+      "name": "Other income",
+      "icon": "grid",
+      "type": "income",
+      "color": 3,
+      "archived": false
+    },
+    {
+      "id": "health",
+      "name": "Health & pharmacy",
+      "icon": "plus",
+      "type": "expense",
+      "color": 4,
+      "archived": false
+    },
+    {
+      "id": "personal-care",
+      "name": "Personal care",
+      "icon": "bag",
+      "type": "expense",
+      "color": 5,
+      "archived": false
+    },
+    {
+      "id": "household",
+      "name": "Household supplies",
+      "icon": "house",
+      "type": "expense",
+      "color": 6,
+      "archived": false
+    },
+    {
+      "id": "fuel-car",
+      "name": "Fuel & car",
+      "icon": "train",
+      "type": "expense",
+      "color": 7,
+      "archived": false
+    },
+    {
+      "id": "phone-internet",
+      "name": "Phone & internet",
+      "icon": "bolt",
+      "type": "expense",
+      "color": 0,
+      "archived": false
+    },
+    {
+      "id": "subscriptions",
+      "name": "Subscriptions",
+      "icon": "clock",
+      "type": "expense",
+      "color": 1,
+      "archived": false
+    },
+    {
+      "id": "education",
+      "name": "Education",
+      "icon": "briefcase",
+      "type": "expense",
+      "color": 2,
+      "archived": false
+    },
+    {
+      "id": "work-expenses",
+      "name": "Work expenses",
+      "icon": "briefcase",
+      "type": "expense",
+      "color": 3,
+      "archived": false
+    },
+    {
+      "id": "family",
+      "name": "Family & childcare",
+      "icon": "house",
+      "type": "expense",
+      "color": 4,
+      "archived": false
+    },
+    {
+      "id": "pets",
+      "name": "Pets",
+      "icon": "grid",
+      "type": "expense",
+      "color": 5,
+      "archived": false
+    },
+    {
+      "id": "insurance",
+      "name": "Insurance",
+      "icon": "lock",
+      "type": "expense",
+      "color": 6,
+      "archived": false
+    },
+    {
+      "id": "gifts",
+      "name": "Gifts",
+      "icon": "bag",
+      "type": "expense",
+      "color": 7,
+      "archived": false
+    },
+    {
+      "id": "donations",
+      "name": "Donations",
+      "icon": "wallet",
+      "type": "expense",
+      "color": 0,
+      "archived": false
+    },
+    {
+      "id": "taxes-fees",
+      "name": "Taxes & fees",
+      "icon": "card",
+      "type": "expense",
+      "color": 1,
+      "archived": false
+    },
+    {
+      "id": "bonus",
+      "name": "Bonus",
+      "icon": "wallet",
+      "type": "income",
+      "color": 2,
+      "archived": false
+    },
+    {
+      "id": "business-income",
+      "name": "Business income",
+      "icon": "briefcase",
+      "type": "income",
+      "color": 3,
+      "archived": false
+    },
+    {
+      "id": "rental-income",
+      "name": "Rental income",
+      "icon": "house",
+      "type": "income",
+      "color": 4,
+      "archived": false
+    },
+    {
+      "id": "investment-income",
+      "name": "Interest & dividends",
+      "icon": "insights",
+      "type": "income",
+      "color": 5,
+      "archived": false
+    },
+    {
+      "id": "pension-benefits",
+      "name": "Pension & benefits",
+      "icon": "wallet",
+      "type": "income",
+      "color": 6,
+      "archived": false
+    },
+    {
+      "id": "gifts-received",
+      "name": "Gifts received",
+      "icon": "bag",
+      "type": "income",
+      "color": 7,
+      "archived": false
+    }
+  ],
+  "transactions": [],
+  "bills": [],
+  "budgets": [],
+  "goals": [],
+  "projects": [],
+  "favorites": [],
+  "notes": {},
+  "categoryCatalog": 1,
+  "accountCatalog": 1
+}

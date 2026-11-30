@@ -4,6 +4,14 @@
 
 Mizan is a local-first personal finance web app. Log expenses and income by hand, track your account balances, and see what you have left in your budget. Your ledger stays in your browser on your device.
 
+## Windows and web for v1.0
+
+Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same financial engine through WebAssembly and saves your ledger in IndexedDB. Both apps run locally and support the same encrypted ledger backups.
+
+- **Windows** — Install with `Mizan-Setup.exe` from [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases). Windows stores the ledger separately in `%LOCALAPPDATA%\Mizan`, so installer upgrades keep the database.
+- **Web and phones** — Open Mizan on GitHub Pages. Existing browser ledgers migrate into the new store and retain their original recovery data.
+- **Move between devices** — Use a complete backup to replace a ledger, or **Merge backup** to review additions and choose which version to keep for conflicting records.
+
 ## Get started
 
 1. Open the app and explore the sample ledger.
@@ -36,11 +44,20 @@ New ledgers use **EGP**. Choose **EGP** or **USD** when logging an entry. For a 
 
 Screenshots show the sample ledger. The USD entry uses an illustrative exchange rate.
 
+## Reports and planning
+
+Use **Reports** to filter dashboards by date, account, category, and project. Drill into a chart or pivot result to see the matching entries. Save a report with your own tiles and filters, or export the current selection as CSV.
+
+Use **Planning workspace** to record asset values and debt payments, reconcile statements, and compare a what-if scenario with the 90-day cash forecast. Saved month-close snapshots export to PDF and Excel. CSV statement import previews potential duplicates and applies category suggestions from your rules.
+
 ## Run locally
 
-From the project directory, serve the static files with Python 3.
+Install the pinned Rust toolchain, the WebAssembly target, and the matching Wasm bindings tool. Then build the browser engine and serve the static files with Python 3.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+./scripts/build-web.sh
 python3 -m http.server 4173 --directory dist --bind 127.0.0.1
 ```
 
@@ -66,11 +83,14 @@ Your personal ledger is stored in the current browser on the current device. Miz
 
 ## Development
 
-Mizan is plain HTML, CSS, and JavaScript. It uses [Source Sans 3](dist/fonts/source-sans-3-OFL.txt), bundled with the app so the same typography is available offline. The Pages workflow checks the app and deploys `dist/` when app files change on `main`. It requires **GitHub Actions** as the source under **Settings → Pages → Build and deployment**. Each deployment uses the commit SHA to version its app files and offline cache.
-
-Use Node.js to run the checks.
+Run these checks from the repository root.
 
 ```sh
+cargo test --locked --workspace
 npm run build
 npm test
 ```
+
+Run the native desktop app with `cargo run --locked -p mizan`. On Windows, build the release binary with `cargo build --release --locked -p mizan` and run NSIS against `packaging/installer.nsi` from the packaging directory.
+
+GitHub Actions builds the Windows installer and checks installation and upgrade using a test ledger. The Pages workflow builds the shared WebAssembly engine, runs the tests, and publishes the static assets. Each deployment uses its commit SHA to version the offline cache.

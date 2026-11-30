@@ -1,12 +1,12 @@
 const backupFormat = 'mizan-encrypted-backup';
 const backupVersion = 1;
-const maxBackupBytes = 8 * 1024 * 1024;
+const maxBackupBytes = 48 * 1024 * 1024;
 const encoder = new TextEncoder();
 const backupContext = encoder.encode('Mizan encrypted backup v1');
 
 export async function readBackup(file) {
   if (!file?.size) throw new Error('Choose a Mizan backup file.');
-  if (file.size > maxBackupBytes) throw new Error('A backup file can be up to 8 MiB.');
+  if (file.size > maxBackupBytes) throw new Error('A backup file can be up to 48 MiB.');
   try { return JSON.parse(await file.text()); }
   catch { throw new Error('Choose a readable Mizan JSON backup.'); }
 }

@@ -1,6 +1,6 @@
 export const palette = ['#3d7b6e', '#db9a65', '#84a4bb', '#b38ca0', '#a4a777', '#ca7d70', '#797da7', '#688d9d'];
 export const currencies = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'AED', 'SAR', 'INR', 'MAD', 'EGP', 'ZAR', 'BRL', 'MXN', 'NZD', 'SGD', 'PHP', 'PLN', 'SEK', 'NOK', 'DKK'];
-export const accountTypes = { cash: 'Cash', checking: 'Checking', savings: 'Savings', card: 'Credit card' };
+export const accountTypes = { cash: 'Cash', checking: 'Checking', savings: 'Savings', card: 'Credit card', loan: 'Loan' };
 export const intervals = { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' };
 export const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const pad = value => String(value).padStart(2, '0');
@@ -240,7 +240,7 @@ const itemsValid = (items, predicate) => Array.isArray(items) && new Set(items.m
   && items.every(item => isRecord(item) && idString(item.id) && predicate(item));
 
 export function validLedger(data) {
-  if (!isRecord(data) || data.version !== 1
+  if (!isRecord(data) || ![1,2].includes(data.version)
     || (data.categoryCatalog !== undefined && data.categoryCatalog !== 1)
     || (data.accountCatalog !== undefined && data.accountCatalog !== 1)) return false;
   const { settings, accounts, categories, transactions, bills, budgets, goals, projects, notes, favorites } = data;
