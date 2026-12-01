@@ -96,6 +96,58 @@ fn card_transfers_and_split_foreign_refunds_match_the_legacy_ledger() {
     );
 }
 #[test]
+fn report_slicers_and_chart_selection_keep_split_subtotals_in_ledger_currency() {
+    let mut ledger = ledger();
+    let mut purchase = entry("split", "expense", 50_000, "card", "2026-11-12");
+    purchase.parts = Some(vec![
+        Part {
+            category: "groceries".into(),
+            amount: 30_000,
+        },
+        Part {
+            category: "shopping".into(),
+            amount: 20_000,
+        },
+    ]);
+    purchase.foreign = Some(Foreign {
+        currency: "USD".into(),
+        amount: 1_000,
+        rate: 50.,
+        parts: Some(vec![600, 400]),
+    });
+    ledger.transactions = vec![
+        purchase,
+        entry("other", "expense", 600, "cash", "2026-11-12"),
+    ];
+    let filter = Filter {
+        slicers: Slicers {
+            account: vec!["card".into(), "cash".into()],
+            category: vec!["groceries".into(), "shopping".into()],
+            currency: vec!["USD".into()],
+            ..Slicers::default()
+        },
+        point: Some(ReportPoint {
+            group: "category".into(),
+            row: "groceries".into(),
+            column_group: String::new(),
+            column: String::new(),
+        }),
+        ..Filter::default()
+    };
+    let cells = report(&ledger, &filter, "cash flow", "day", "", date("2026-11-30")).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].amount, -30_000);
+    assert_eq!(cells[0].ids, ["split"]);
+    assert_eq!(ledger.transactions[0].amount, 50_000);
+    assert_eq!(summarize(&ledger, &filter).expense, 30_000);
+    assert_eq!(entry_ids(&ledger, &filter), ["split"]);
+
+    let legacy: Filter =
+        serde_json::from_str(r#"{"account":"card","category":"groceries"}"#).unwrap();
+    assert_eq!(summarize(&ledger, &legacy).expense, 30_000);
+}
+
+#[test]
 fn compatible_encrypted_backup_keeps_records_and_rejects_the_wrong_password() {
     let l = ledger();
     let password = "test passphrase only";

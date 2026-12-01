@@ -4,8 +4,11 @@ import {decryptBackup, isEncryptedBackup, readBackup} from './backup.js';
 const measures = ['income','spending','cash flow','budget variance','balance','debt','net worth'];
 const groups = ['none','month','day','category','account','project','type'];
 const charts = ['metric','line','bar','stacked bar','donut','table','pivot'];
+const groupNames = {none:'Result',month:'Month',day:'Date',category:'Category',account:'Account',project:'Project',type:'Entry type'};
+const typeNames = {income:'Income',expense:'Expense',transfer:'Transfer',refund:'Refund'};
+const chartColors = ['#367a66','#c88f5b','#6b8cac','#a3789b','#899763','#147577'];
 const builtins = {
-  'Cash flow': [{title:'Net cash flow',chart:'line',measure:'cash flow',group:'month'}],
+  'Cash flow': [{title:'Net cash flow',chart:'line',measure:'cash flow',group:'day'},{title:'Spending by category',chart:'donut',measure:'spending',group:'category'},{title:'Income by source',chart:'bar',measure:'income',group:'category'}],
   'Spending': [{title:'Spending by category',chart:'donut',measure:'spending',group:'category'}],
   'Budgets': [{title:'Budget remaining',chart:'bar',measure:'budget variance',group:'category'}],
   'Net worth & debt': [{title:'Net worth',chart:'line',measure:'net worth',group:'month'},{title:'Debt by account',chart:'table',measure:'debt',group:'account'}],
@@ -16,20 +19,22 @@ export const emptyExtras = ledger => ({
 
 export function workspace(ui) {
   const { e, button, panel, heading, label, select, textInput, dateInput, textArea, showDialog, empty,
-    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace, personal } = ui;
+    get, calc, update, render, download, money, notify, put, drop, dialog, drill, snapshot, replace, personal, copyLink, icon } = ui;
   let active = 'Cash flow';
   let filter = {};
   let scenarioId = '';
-  let detail;
+  let point;
   const defaults = () => ({from:`${cycleKey(today(),get().settings.startDay)}-${String(get().settings.startDay).padStart(2,'0')}`,through:today(),account:'',category:'',project:''});
-  const currentFilter = () => ({...defaults(),...filter});
+  const currentFilter = () => {
+    const query={...defaults(),...filter};
+    return {...query,from:query.from || null,through:query.through || null,point:point?.value};
+  };
   const option = values => values.map(value=>[value,value]);
   const names = rows => rows.map(row=>[row.id,row.name]);
   const accounts = () => names(get().accounts);
   const categories = () => names(get().categories.filter(c=>!c.archived));
-  const selected = key => [['','All'],...key];
   const field = (name, caption, value = '', attrs = 'required') => label(caption,textInput(name,value,attrs));
-  const date = (caption, value = today(), name = 'date') => label(caption,dateInput(name,value));
+  const date = (caption, value = today(), name = 'date', required = true) => label(caption,dateInput(name,value,required));
   const amount = (name = 'amount',caption = 'Amount',value = '') => field(name,caption,value,'required inputmode="decimal"');
   const picker = (name, caption, choices, value) => label(caption,select(name,choices,value));
   const positive = value => {
@@ -48,68 +53,112 @@ export function workspace(ui) {
     return text;
   };
   const pickName = id => [...get().categories,...get().accounts,...get().projects].find(item=>item.id===id)?.name ?? (id || 'None');
-  const act = (label,command,id,attrs='') => button(label,command,'secondary','',`${id === undefined ? '' : `data-id="${e(id)}"`} ${attrs}`);
+  function groupLabel(group, key) {
+    if (group==='type') return typeNames[key] || key;
+    if (group==='category') return get().categories.find(item=>item.id===key)?.name ?? (key || 'Uncategorized');
+    if (group==='account') return get().accounts.find(item=>item.id===key)?.name ?? (key || 'No account');
+    if (group==='project') return get().projects.find(item=>item.id===key)?.name ?? (key || 'No project');
+    return key;
+  }
+  const commandIcons = {'v1-add-report':'plus','v1-add-tile':'plus','v1-edit-tile':'edit','v1-save-view':'bookmark','v1-report-csv':'download','v1-drill':'activity','v1-link':'link','v1-clear':'close','v1-clear-point':'close','v1-point':'filter','v1-statement':'upload','v1-merge':'merge','v1-rule':'plus','v1-month-pdf':'download','v1-month-xlsx':'download'};
+  const act = (label,command,id,attrs='',style='secondary') => button(label,command,style,commandIcons[command],`${id === undefined ? '' : `data-id="${e(id)}"`} ${attrs}`);
   const amountCell = amount => `<span class="sign">${e(money(amount))}</span>`;
   const list = (rows, caption = 'Nothing recorded yet.') => rows.join('') || empty(caption);
   const line = (title, value = '', actions = '') => `<div class="summary-row"><span>${e(title)}</span><span>${value} ${actions}</span></div>`;
   const saveForm = (title,body,apply,submit='Save') => showDialog(title,body,async data => {await apply(data);dialog.close();},{submit});
-  const rowsFor = (tile,query) => calc({op:'report',measure:tile.measure,group:tile.group,column:tile.column || '',filter:query,date:today()});
+  const tilesFor = () => report()?.tiles ?? builtins[active] ?? builtins['Cash flow'];
+  const baseQuery = () => ({...currentFilter(),point:undefined});
+  const rowsFor = (tile,tileId) => calc({op:'report',measure:tile.measure,group:tile.group,column:tile.column || '',filter:point?.source === tileId ? baseQuery() : currentFilter(),date:today()});
+  const selectable = tile => ['income','spending','cash flow'].includes(tile.measure) && (tile.group !== 'none' || !!tile.column && tile.column !== 'none');
+  const position = (tile,cell) => ({group:tile.group,row:cell.row,column_group:tile.column || '',column:cell.column});
+  const samePoint = (a,b) => a && a.group===b.group && a.row===b.row && (a.column_group || '')===b.column_group && (a.column || '')===b.column;
+  const pointAttrs = (tileId,index) => `data-action="v1-point" data-id="${e(tileId)}" data-cell="${index}"`;
+  const drillButton = (cell,tileId,index) => cell.ids.length ? act('View entries','v1-drill',tileId,`data-cell="${index}"`,'ghost') : '';
+  const selectButton = (cell,tile,tileId,index) => selectable(tile) ? act('Filter visuals','v1-point',tileId,`data-cell="${index}" aria-pressed="${!!samePoint(currentFilter().point,position(tile,cell))}"`,'ghost') : '';
+  const scope = {balance:'Date and account filters',debt:'Date and account filters','net worth':'Date and account filters','budget variance':'Date and category filters'};
 
-  function cellsTable(cells,tileId,pivot) {
+  function slicer(key,label,options,query) {
+    const selectedValues = query.slicers?.[key] ?? (query[key] ? [query[key]] : []);
+    return `<details class="slicer"><summary>${icon('filter',14)}${e(label)}${selectedValues.length ? ` <span class="slicer-count">${selectedValues.length}</span>` : ''}</summary>
+      <div class="slicer-options">${options.map(([value,caption])=>`<label><input type="checkbox" name="${key}" value="${e(value)}" ${selectedValues.includes(value)?'checked':''}> ${e(caption)}</label>`).join('') || '<p class="small muted">No options</p>'}<button type="submit" class="ghost">${icon('check',15)}Apply filters</button></div></details>`;
+  }
+
+  const swatch = color => color ? `<span class="chart-swatch" style="--series:${color}" aria-hidden="true"></span>` : '';
+  const hasColumns = tile => !!tile.column && tile.column!=='none';
+  const cellLabel = (tile,cell) => [groupLabel(tile.group,cell.row),...(hasColumns(tile)?[groupLabel(tile.column,cell.column)]:[])].join(' · ');
+  function cellsTable(cells,tile,tileId,pivot,colors) {
     const columns = [...new Set(cells.map(row=>row.column))];
-    if (pivot && columns.some(Boolean)) {
+    const rowHeading=groupNames[tile.group];
+    const columnHeading=groupNames[tile.column];
+    const rowLabel=key=>e(groupLabel(tile.group,key));
+    const columnLabel=key=>e(groupLabel(tile.column,key));
+    if (pivot && hasColumns(tile)) {
       const rows=[...new Set(cells.map(cell=>cell.row))];
       const values = new Map(cells.map((cell,index)=>[JSON.stringify([cell.row,cell.column]),{...cell,index}]));
       const total = entries => entries.reduce((sum,entry)=>sum + (entry?.amount ?? 0),0);
-      return `<div class="report-scroll"><table class="report-table"><thead><tr><th>Group</th>${columns.map(c=>`<th>${e(pickName(c))}</th>`).join('')}<th>Total</th></tr></thead>
-        <tbody>${rows.map(row=>`<tr><th>${e(pickName(row))}</th>${columns.map(col=>{const cell=values.get(JSON.stringify([row,col]));return `<td>${cell ? act(money(cell.amount),'v1-drill',tileId,`data-cell="${cell.index}"`) : '—'}</td>`;}).join('')}<td>${amountCell(total(cells.filter(c=>c.row===row)))}</td></tr>`).join('')}
+      return `<div class="report-scroll"><table class="report-table"><caption>${e(get().settings.currency)} amounts by ${e(rowHeading.toLowerCase())} and ${e(columnHeading.toLowerCase())}</caption><thead><tr><th scope="col">${e(rowHeading)}</th>${columns.map(c=>`<th scope="col">${swatch(colors?.get(c))}${columnLabel(c)}</th>`).join('')}<th scope="col">Total</th></tr></thead>
+        <tbody>${rows.map(row=>`<tr><th scope="row">${rowLabel(row)}</th>${columns.map(col=>{const cell=values.get(JSON.stringify([row,col]));return `<td>${cell ? amountCell(cell.amount)+selectButton(cell,tile,tileId,cell.index)+drillButton(cell,tileId,cell.index) : '—'}</td>`;}).join('')}<td>${amountCell(total(cells.filter(c=>c.row===row)))}</td></tr>`).join('')}
         <tr><th>Total</th>${columns.map(col=>`<td>${amountCell(total(cells.filter(c=>c.column===col)))}</td>`).join('')}<td>${amountCell(total(cells))}</td></tr></tbody></table></div>`;
     }
-    return `<div class="report-scroll"><table class="report-table"><thead><tr><th>Group</th><th>Amount</th></tr></thead><tbody>${cells.map((cell,index)=>`<tr><td>${e([pickName(cell.row),cell.column && pickName(cell.column)].filter(Boolean).join(' · '))}</td><td>${act(money(cell.amount),'v1-drill',tileId,`data-cell="${index}"`)}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="report-scroll"><table class="report-table"><thead><tr><th scope="col">${rowHeading}</th>${hasColumns(tile)?`<th scope="col">${columnHeading}</th>`:''}<th scope="col">Amount (${e(get().settings.currency)})</th><th scope="col">Actions</th></tr></thead><tbody>${cells.map((cell,index)=>`<tr><th scope="row">${swatch(colors?.[index])}${rowLabel(cell.row)}</th>${hasColumns(tile)?`<td>${columnLabel(cell.column)}</td>`:''}<td>${amountCell(cell.amount)}</td><td>${selectButton(cell,tile,tileId,index)}${drillButton(cell,tileId,index)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function chart(cells, tile, tileId) {
     if (!cells.length) return empty('No records match this view.');
-    if (get().settings.hide || ['table','pivot'].includes(tile.chart)) return cellsTable(cells,tileId,tile.chart==='pivot');
-    const max = Math.max(1,...cells.map(cell=>Math.abs(cell.amount)));
+    if (get().settings.hide || ['table','pivot'].includes(tile.chart)) return cellsTable(cells,tile,tileId,tile.chart==='pivot');
+    const max = cells.reduce((largest,{amount})=>Math.max(largest,Math.abs(amount)),1);
     if (tile.chart === 'metric') {
-      return `<p class="report-metric">${amountCell(cells.reduce((sum,cell)=>sum+cell.amount,0))}</p>`;
+      return `<p class="report-metric">${amountCell(cells.reduce((sum,cell)=>sum+cell.amount,0))}</p>`+
+        (tile.group!=='none' || hasColumns(tile) ? cellsTable(cells,tile,tileId,false) : '');
     }
     if (tile.chart === 'line') {
+      if (cells.length===1) return `<p class="report-metric">${amountCell(cells[0].amount)}</p>`+cellsTable(cells,tile,tileId,false);
       const points=cells.map((cell,index)=>[22+556*index/Math.max(1,cells.length-1),80-60*cell.amount/max]);
-      const line=`<svg class="report-line" viewBox="0 0 600 160" role="img" aria-label="${e(tile.title)} chart"><path d="M20 80H580" stroke="currentColor" opacity=".2" fill="none"/><polyline fill="none" stroke="currentColor" stroke-width="3" points="${points.map(pair=>pair.join(',')).join(' ')}"/>${points.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="4" fill="currentColor"/>`).join('')}</svg>`;
-      return line+cellsTable(cells,tileId,false);
+      const line=`<svg class="report-line" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="${e(tile.title)} chart"><path d="M20 20H580M20 80H580M20 140H580" stroke="currentColor" opacity=".2" fill="none"/><polyline fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" points="${points.map(pair=>pair.join(',')).join(' ')}"/>${points.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${samePoint(currentFilter().point,position(tile,cells[i])) ? 8 : 5}" fill="currentColor" ${selectable(tile) ? pointAttrs(tileId,i) : ''}><title>${e(groupLabel(tile.group,cells[i].row))} · ${e(money(cells[i].amount))}</title></circle>`).join('')}</svg>`;
+      const scale=`<div class="chart-scale" aria-hidden="true">${[max,0,-max].map(amountCell).join('')}</div>`;
+      const axis=`<div class="chart-dates"><span>${e(groupLabel(tile.group,cells[0].row))}</span><span>${e(groupLabel(tile.group,cells.at(-1).row))}</span></div>`;
+      return `<div class="labeled-chart">${scale}<div>${line}${axis}</div></div>`+cellsTable(cells,tile,tileId,false);
     }
-    if (tile.chart === 'donut' && cells.every(c=>c.amount>=0)) {
-      const total=cells.reduce((sum,c)=>sum+c.amount,0) || 1;
-      const colors=['#367a66','#c88f5b','#6b8cac','#a3789b','#899763','#147577'];
+    if (tile.chart === 'donut' && cells.every(c=>c.amount>=0) && cells.some(c=>c.amount>0)) {
+      const total=cells.reduce((sum,c)=>sum+c.amount,0);
+      const colors=cells.map((c,i)=>c.amount ? chartColors[i%chartColors.length] : null);
       let p=0;
-      const ring=cells.map((c,i)=>{const start=p;p+=c.amount/total*100;return `${colors[i%colors.length]} ${start}% ${p}%`;}).join(',');
-      return `<div class="report-donut" aria-hidden="true" style="--segments:${ring}"></div>`+cellsTable(cells,tileId,false);
+      const ring=cells.map((c,i)=>{
+        const start=p;
+        const amount=c.amount/total*100;
+        p+=amount;
+        return amount ? `<circle cx="50" cy="50" r="38" pathLength="100" fill="none" stroke="${colors[i]}" stroke-width="${samePoint(currentFilter().point,position(tile,c)) ? 16 : 12}" stroke-dasharray="${amount} ${100-amount}" stroke-dashoffset="${-start}" ${selectable(tile) ? pointAttrs(tileId,i) : ''}><title>${e(cellLabel(tile,c))} · ${e(money(c.amount))}</title></circle>` : '';
+      }).join('');
+      return `<div class="report-ring-total"><svg class="report-ring" viewBox="0 0 100 100" role="img" aria-label="${e(tile.title)} chart">${ring}</svg><div class="ring-caption"><small>Total</small>${amountCell(total)}</div></div>`+cellsTable(cells,tile,tileId,false,colors);
     }
-    if (tile.chart === 'stacked bar' && cells.some(c=>c.column)) {
+    if (tile.chart === 'stacked bar' && hasColumns(tile) && cells.every(cell=>cell.amount>=0)) {
       const rows=[...new Set(cells.map(c=>c.row))];
-      const colors=['#367a66','#c88f5b','#6b8cac','#a3789b'];
       const columns=[...new Set(cells.map(c=>c.column))];
+      const colors=new Map(columns.map((key,index)=>[key,chartColors[index%chartColors.length]]));
       const largest=Math.max(1,...rows.map(row=>cells.filter(c=>c.row===row).reduce((sum,c)=>sum+Math.abs(c.amount),0)));
-      return rows.map(row=>`<div class="stacked-row"><span>${e(pickName(row))}</span><div class="stacked-track">${cells.map((cell,i)=>cell.row===row ? `<button aria-label="${e(pickName(cell.column)+' '+money(cell.amount))}" data-action="v1-drill" data-id="${e(tileId)}" data-cell="${i}" style="width:${Math.abs(cell.amount)/largest*100}%;background:${colors[columns.indexOf(cell.column)%colors.length]}"></button>` : '').join('')}</div></div>`).join('')+cellsTable(cells,tileId,true);
+      return rows.map(row=>`<div class="stacked-row"><span>${e(groupLabel(tile.group,row))}</span><div class="stacked-track">${cells.map((cell,i)=>cell.row===row && cell.amount>0 ? `<button type="button" aria-label="Filter ${e(groupLabel(tile.column,cell.column)+' '+money(cell.amount))}" ${pointAttrs(tileId,i)} style="width:${cell.amount/largest*100}%;background:${colors.get(cell.column)}" ${selectable(tile)?'':'disabled'}></button>` : '').join('')}</div>${amountCell(cells.filter(cell=>cell.row===row).reduce((sum,cell)=>sum+cell.amount,0))}</div>`).join('')+cellsTable(cells,tile,tileId,true,colors);
     }
-    return cells.map((cell,index)=>`<button class="report-bar" data-action="v1-drill" data-id="${e(tileId)}" data-cell="${index}"><span>${e(pickName(cell.row))}</span><i style="width:${Math.abs(cell.amount)/max*100}%"></i>${amountCell(cell.amount)}</button>`).join('');
+    return cells.map((cell,index)=>`<div class="report-bar-row"><button type="button" class="report-bar" ${pointAttrs(tileId,index)} aria-pressed="${!!samePoint(currentFilter().point,position(tile,cell))}" ${selectable(tile)?'':'disabled'}><span>${e(groupLabel(tile.group,cell.row))}${hasColumns(tile)?`<small>${e(columnHeadingLabel(tile,cell))}</small>`:''}</span><i class="${cell.amount<0?'negative-bar':''}" style="width:${Math.abs(cell.amount)/max*100}%"></i>${amountCell(cell.amount)}</button>${drillButton(cell,tileId,index)}</div>`).join('');
   }
+  const columnHeadingLabel = (tile,cell) => `${groupNames[tile.column]} · ${groupLabel(tile.column,cell.column)}`;
   function reportsPage() {
     const saved = get().reports.find(report=>report.id===active);
     const query = currentFilter();
-    const tiles = saved?.tiles ?? builtins[active] ?? builtins['Cash flow'];
-    const tabs = Object.keys(builtins).map(key=>act(key,'v1-report',key)).join('');
-    const custom = get().reports.map(r=>act(r.name,'v1-report',r.id)).join('');
-    const controls = `<form class="report-filters" id="v1-filter">${date('From',query.from,'from')}${date('Through',query.through,'through')}${picker('account','Account',selected(accounts()),query.account)}${picker('category','Category',selected(categories()),query.category)}${picker('project','Project',selected(names(get().projects)),query.project)}<button class="primary" type="submit">Apply filters</button></form>`;
+    const tab = (id,label) => act(label,'v1-report',id,`aria-pressed="${active===id}"`,'ghost');
+    const tabs = Object.keys(builtins).map(key=>tab(key,key)).join('');
+    const custom = get().reports.map(r=>tab(r.id,r.name)).join('');
+    const dimensions = [['account','Account',accounts()],['category','Category',names(get().categories)],['project','Project',names(get().projects)],['kind','Type',[['expense','Expense'],['income','Income'],['transfer','Transfer'],['refund','Refund']]],['currency','Currency',option([...new Set([get().settings.currency,'EGP','USD'])])]];
+    const chips = dimensions.flatMap(([key,label,options])=>(query.slicers?.[key] ?? (query[key] ? [query[key]] : [])).map(value=>button(options.find(([id])=>id===value)?.[1] ?? value,'v1-remove-slicer','ghost','close',`data-key="${key}" data-id="${e(value)}" aria-label="${e('Remove '+label+' filter: '+(options.find(([id])=>id===value)?.[1] ?? value))}"`))).join('');
+    const controls = `<form class="report-filters" id="v1-filter"><div class="slicer-dates">${date('From',query.from,'from',false)}${date('Through',query.through,'through',false)}${act('Clear all','v1-clear',undefined,'','ghost')}</div><div class="slicer-bar">${dimensions.map(([key,label,options])=>slicer(key,label,options,query)).join('')}<button class="secondary" type="submit">${icon('check',15)}Apply dates</button></div></form>
+      <div class="slicer-chips">${chips}${query.point ? act('Clear chart selection · '+groupLabel(query.point.group,query.point.row)+(query.point.column_group && query.point.column_group!=='none' ? ' · '+groupLabel(query.point.column_group,query.point.column) : ''),'v1-clear-point',undefined,'','ghost') : ''}</div>`;
+    const tiles = tilesFor();
     const cards = tiles.map((tile,index)=>{
       try {
         const id=tile.id || String(index);
-        return `<div class="${tile.width===2 ? 'report-wide' : ''}">${panel(tile.title,chart(rowsFor(tile,query),tile,id),saved ? act('Edit tile','v1-edit-tile',id) : '')}</div>`;
+        return `<div class="${tile.width===2 || index===0 && tiles.length>1 ? 'report-wide' : ''}">${panel(tile.title,chart(rowsFor(tile,id),tile,id),saved ? act('Edit tile','v1-edit-tile',id,'','ghost') : '',scope[tile.measure] || '')}</div>`;
       } catch(error) {return panel(tile.title,empty(String(error)));}
     }).join('');
-    return heading('Reports',act('New report','v1-add-report'))+`<div class="page-stack"><div class="inline-actions">${tabs}${custom}</div>${controls}
-      <div class="inline-actions">${act('Export filtered CSV','v1-report-csv')}${saved ? act('Add tile','v1-add-tile',saved.id)+act('Save view','v1-save-view',saved.id) : ''}</div><div class="split-grid report-grid">${cards}</div></div>`;
+    return heading('Reports',act('New report','v1-add-report',undefined,'','primary'))+`<div class="page-stack"><div class="inline-actions report-tabs">${tabs}${custom}</div>${controls}
+      <div class="inline-actions">${act('Copy link','v1-link')}${act('Export filtered CSV','v1-report-csv')}${act('Save view','v1-save-view')}${saved ? act('Add tile','v1-add-tile',saved.id) : ''}</div><div class="split-grid report-grid">${cards}</div></div>`;
   }
   function planning() {
     const ledger=get();
@@ -118,9 +167,11 @@ export function workspace(ui) {
     const highest=Math.max(...points.flatMap(p=>[p.baseline,p.scenario]));
     const lowest=Math.min(...points.flatMap(p=>[p.baseline,p.scenario]));
     const projection = key=>points.map((p,i)=>`${20+i*560/90},${128-(p[key]-lowest)*108/Math.max(1,highest-lowest)}`).join(' ');
+    const scenarioName=ledger.scenarios.find(scenario=>scenario.id===scenarioId)?.name;
+    const forecastValues=points.length ? `<div class="report-scroll"><table class="report-table"><thead><tr><th scope="col">Date</th><th scope="col">${swatch('#9eaa9d')}Baseline</th>${scenarioName?`<th scope="col"><span class="chart-swatch" style="--series:var(--accent)" aria-hidden="true"></span>${e(scenarioName)}</th>`:''}</tr></thead><tbody>${[points[0],points.at(-1)].map(p=>`<tr><th scope="row">${e(p.date)}</th><td>${amountCell(p.baseline)}</td>${scenarioName?`<td>${amountCell(p.scenario)}</td>`:''}</tr>`).join('')}</tbody></table></div>` : '';
     const forecast = `<div class="inline-actions">${picker('scenario','Scenario',[[ '','Baseline' ],...names(ledger.scenarios)],scenarioId)}${act('Add scenario','v1-scenario')}</div>
       ${low ? line('Lowest projected cash balance',amountCell(low.scenario)+` · ${e(low.date)}`) : ''}
-      ${points.length && !ledger.settings.hide ? `<svg class="report-line" viewBox="0 0 600 150" role="img" aria-label="Baseline and scenario cash forecast"><polyline points="${projection('baseline')}" fill="none" stroke="#9eaa9d" stroke-width="2"/><polyline points="${projection('scenario')}" fill="none" stroke="currentColor" stroke-width="3"/></svg>` : ''}`;
+      ${points.length && !ledger.settings.hide ? `<svg class="report-line" viewBox="0 0 600 150" role="img" aria-label="Cash balance forecast"><polyline points="${projection('baseline')}" fill="none" stroke="#9eaa9d" stroke-width="2"/>${scenarioName?`<polyline points="${projection('scenario')}" fill="none" stroke="currentColor" stroke-width="3"/>`:''}</svg>` : ''}${forecastValues}`;
     const assets=ledger.assets.map(asset=>line(asset.name,amountCell(asset.valuations.filter(v=>v.date<=today()).sort((a,b)=>b.date.localeCompare(a.date))[0]?.amount ?? 0),act('Revalue','v1-value',asset.id)));
     const debt=ledger.debtPlans.map(plan=>line(plan.name,amountCell(plan.amount),act('Remove','v1-delete',plan.id,'data-section="debtPlans"')));
     const close=ledger.monthCloses.map(snapshot=>line(snapshot.period,amountCell(snapshot.income-snapshot.expense),act('Excel','v1-month-xlsx',snapshot.id)+act('PDF','v1-month-pdf',snapshot.id)));
@@ -263,12 +314,48 @@ export function workspace(ui) {
     },{submit:'Review file'});
   }
   const report = () => get().reports.find(r=>r.id===active);
+  function setView(view) {
+    if (!Object.hasOwn(builtins,view.report) && !get().reports.some(r=>r.id===view.report)) {
+      throw new Error('This report is missing from your local ledger.');
+    }
+    active=view.report;
+    filter={...view.filter,slicers:{...view.filter?.slicers}};
+    for (const key of ['account','category','project','kind']) {
+      if (filter[key] && !filter.slicers[key]?.length) filter.slicers[key]=[filter[key]];
+      delete filter[key];
+    }
+    point=view.filter?.point ? {value:view.filter.point,source:view.source} : undefined;
+    delete filter.point;
+  }
+  const state = () => ({report:active,filter:currentFilter(),source:point?.source});
+  function picked(target) {
+    const id=target.dataset.id;
+    const tile=tilesFor().find((item,index)=>(item.id || String(index))===id);
+    const cell=tile && rowsFor(tile,id)[Number(target.dataset.cell)];
+    return {tile,cell,id};
+  }
   const commands = {
-    'v1-report': t=>{active=t.dataset.id;filter=report()?.filter ?? {};render();},
+    'v1-report': t=>{setView({report:t.dataset.id,filter:get().reports.find(r=>r.id===t.dataset.id)?.filter});render();},
     'v1-add-report': ()=>editTile(),
     'v1-add-tile': ()=>editTile(report()),
     'v1-edit-tile': t=>editTile(report(),report()?.tiles.find(tile=>tile.id===t.dataset.id)),
-    'v1-save-view': ()=>saveForm('Save a filtered view',field('name','View name'),async data=>update(next=>next.reports.push({...structuredClone(report()),id:uid(),name:name(data.get('name')),filter:currentFilter()}),'View saved.')),
+    'v1-save-view': ()=>saveForm('Save a filtered view',field('name','View name'),async data=>update(next=>next.reports.push({id:uid(),name:name(data.get('name')),tiles:tilesFor().map(tile=>({...tile,id:uid()})),filter:currentFilter()}),'View saved.')),
+    'v1-link': ()=>copyLink({kind:'report',view:state()}),
+    'v1-clear': ()=>{filter={from:'',through:''};point=undefined;render();},
+    'v1-clear-point': ()=>{point=undefined;render();},
+    'v1-remove-slicer': t=>{
+      const {key,id}=t.dataset;
+      filter={...filter,slicers:{...filter.slicers,[key]:(currentFilter().slicers?.[key] ?? []).filter(value=>value!==id)}};
+      render();
+    },
+    'v1-point': t=>{
+      const {tile,cell,id}=picked(t);
+      if (!cell || !selectable(tile)) return;
+      const value=position(tile,cell);
+      point=samePoint(point?.value,value) ? undefined : {source:id,value};
+      render();
+      document.querySelector(`button[data-action="v1-point"][data-id="${CSS.escape(id)}"][data-cell="${t.dataset.cell}"]`)?.focus({preventScroll:true});
+    },
     'v1-move-tile': async t=>{
       await update(next=>{
         const rows=next.reports.find(r=>r.id===active).tiles;
@@ -286,10 +373,8 @@ export function workspace(ui) {
       dialog.close();
     },
     'v1-drill': t=>{
-      const tiles=report()?.tiles ?? builtins[active];
-      const tile=tiles.find((tile,index)=>(tile.id || String(index))===t.dataset.id);
-      detail=rowsFor(tile,currentFilter())[Number(t.dataset.cell)]?.ids;
-      if (detail) drill(detail);
+      const {tile,cell}=picked(t);
+      if (cell?.ids.length) drill({ids:cell.ids,amount:cell.amount,title:tile.title+' · '+cellLabel(tile,cell)},state());
     },
     'v1-report-csv': ()=>download('mizan-filtered.csv','text/csv;charset=utf-8',calc({op:'csv-export',filter:currentFilter()})),
     'v1-asset': ()=>editAsset(),
@@ -305,8 +390,17 @@ export function workspace(ui) {
     'v1-month-xlsx': t=>download('mizan-month.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',Uint8Array.from(calc({op:'month-export',id:t.dataset.id,format:'xlsx'}))),
     'v1-month-pdf': t=>download('mizan-month.pdf','application/pdf',Uint8Array.from(calc({op:'month-export',id:t.dataset.id,format:'pdf'}))),
   };
-  return {reportsPage,planning,commands,
-    filter(data) {filter=Object.fromEntries(data);render();},
+  return {reportsPage,planning,commands,setView,state,
+    filter(data) {
+      const from=data.get('from');
+      const through=data.get('through');
+      if (from && through && from>through) {notify('The start date must be on or before the end date.');return;}
+      const slicers=Object.fromEntries(['account','category','project','kind','currency'].map(key=>[key,data.getAll(key)]));
+      filter={from,through,slicers};
+      point=undefined;
+      render();
+      document.querySelector('#v1-filter summary')?.focus({preventScroll:true});
+    },
     setScenario(id) {scenarioId=id;render();},
     settings() {return [act('Import statement','v1-statement'),act('Add import rule','v1-rule'),act('Merge backup','v1-merge')].join('');}
   };

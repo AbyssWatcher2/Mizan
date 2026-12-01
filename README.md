@@ -10,7 +10,7 @@ Mizan’s native desktop app uses Rust, Iced, and SQLite. The PWA uses the same 
 
 The Windows app uses the web app’s Source Sans 3 typography, light and dark palettes, and dashboard layout. The sample ledger is available on both platforms.
 
-- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
+- Install **Mizan-Setup.exe** from GitHub Releases on 64-bit Windows. The v1.1.0 installer adds a **Mizan** desktop shortcut and a Start menu shortcut for the current user. Windows stores the ledger in `%LOCALAPPDATA%\Mizan`, where it remains available after an installer upgrade. In Settings, **Check for updates** opens the official releases page. [GitHub Releases](https://github.com/AbyssWatcher2/Mizan/releases)
 - Open **Mizan on GitHub Pages** in a browser or install it from your phone’s home-screen menu. Existing browser ledgers migrate into IndexedDB. Mizan keeps the previous browser copy for recovery. [GitHub Pages](https://abysswatcher2.github.io/Mizan/)
 - Use **Restore backup** to replace a ledger, or **Merge backup** to review additions and choose which version to keep when records conflict.
 
@@ -19,6 +19,8 @@ The Windows app uses the web app’s Source Sans 3 typography, light and dark pa
 1. Open the app and explore the sample ledger.
 2. Choose **Open my ledger** to start your own, then tap **+** or **New entry** to log a transaction.
 3. Use **Settings → Data & backups** to save a copy of your ledger.
+
+The v1.1.0 interface uses labeled icons for common actions. In **New entry**, open **More details** for notes, projects, and favorites.
 
 ![Native Mizan desktop app showing net cash flow, spending by category, and account balances](docs/screenshots/native-overview-egp.png)
 
@@ -48,7 +50,11 @@ Screenshots show the sample ledger. The USD entry uses an illustrative exchange 
 
 ## Reports and planning
 
-Use **Reports** to filter dashboards by date, account, category, and project. Create line, bar, stacked bar, and donut charts, or choose tables and pivots. Drill into results to see matching entries. Arrange your tiles, save filtered views, or export the current selection as CSV.
+Use **Reports** to set a date range and select one or more accounts, categories, projects, entry types, and original currencies. Select a chart point or use **Filter** on a table result to filter the other transaction visuals. **View entries** shows the records behind a result and its subtotal. Budget tiles use date and category filters. Balance, debt, and net-worth tiles use dates and accounts. Arrange your tiles, save filtered views, or export the matching transactions as CSV.
+
+Charts show exact amounts alongside their category, account, project, entry type, or date. Donut charts pair each slice color with its label and amount. Pivot and stacked reports label both dimensions, so you can see which group each number belongs to.
+
+Use **Copy link** on a filtered report or **Copy entry link** in an entry. Open the URL in the same browser profile or paste the desktop link into **Open link** on the same Windows installation. The link identifies a view or entry stored in the local ledger and contains no transaction details.
 
 Use **Planning workspace** on the web or **Plan** and **Accounts** on Windows to record asset values and debt payments, reconcile statements, and compare a purchase, late payday, or extra debt payment with the 90-day cash forecast. Saved month-close snapshots export to PDF and Excel. CSV statement import lets you map columns, review possible duplicates, and apply category suggestions from your rules.
 

@@ -1,5 +1,5 @@
 use chrono::{Days, NaiveDate};
-use iced::widget::{button, column, container, row, svg, text, Space};
+use iced::widget::{button, column, container, row, scrollable, svg, text, Space};
 use iced::{color, Alignment, Color, ContentFit, Element, Length};
 use mizan_core::{balance, occurrences, report, summarize, Entry, Filter, Ledger, Totals};
 use std::collections::BTreeMap;
@@ -181,13 +181,22 @@ impl App {
                 .height(100)
                 .content_fit(ContentFit::Fill),
             row![
-                text(from.format("%b %e").to_string())
-                    .size(13)
-                    .color(hero_muted),
+                column![
+                    text(from.format("%b %e").to_string())
+                        .size(13)
+                        .color(hero_muted),
+                    text(self.money(0)).size(13).color(hero_ink)
+                ],
                 Space::with_width(Length::Fill),
-                text(end.format("%b %e").to_string())
-                    .size(13)
-                    .color(hero_muted),
+                column![
+                    text(end.format("%b %e").to_string())
+                        .size(13)
+                        .color(hero_muted),
+                    text(self.money(running.last().copied().unwrap_or(0)))
+                        .size(13)
+                        .color(hero_ink)
+                ]
+                .align_x(Alignment::End),
             ],
         ]
         .spacing(7)
@@ -236,8 +245,7 @@ impl App {
                     .size(15),
             );
         }
-        let count = if expanded { cells.len() } else { 5 };
-        let hidden = ledger.settings.hide;
+        let show_ring = !ledger.settings.hide && cells.iter().all(|cell| cell.amount > 0);
         let mut legend = column![].width(Length::Fill).spacing(4);
         let colors = [
             color!(0x39776b),
@@ -246,11 +254,11 @@ impl App {
             color!(0x82a6bc),
             color!(0xa7a875),
         ];
-        for (i, c) in cells.iter().take(count).enumerate() {
-            let color = if hidden {
-                p.border
-            } else {
+        for (i, c) in cells.iter().enumerate() {
+            let color = if show_ring {
                 colors[i % colors.len()]
+            } else {
+                p.border
             };
             let dot = container(Space::new(8, 8))
                 .style(move |_| ui::box_style(color, Color::TRANSPARENT, 4.));
@@ -258,10 +266,12 @@ impl App {
                 button(
                     row![
                         dot,
-                        text(label_for(ledger, &c.row))
-                            .color(p.muted)
-                            .size(14)
-                            .width(Length::Fill),
+                        text(crate::reporting::dimension_value(
+                            ledger, "category", &c.row
+                        ))
+                        .color(p.muted)
+                        .size(14)
+                        .width(Length::Fill),
                         text(self.money(c.amount)).font(ui::SEMIBOLD).size(14),
                     ]
                     .spacing(8)
@@ -273,17 +283,32 @@ impl App {
                 .on_press(Message::OverviewDrill("spending", c.row.clone())),
             );
         }
-        let ring = donut_art(&cells, &colors, hidden);
-        let donut = iced::widget::stack![
-            svg(svg::Handle::from_memory(ring.into_bytes()))
-                .width(112)
-                .height(112),
-            container(text(self.money(totals.expense)).size(14).font(ui::SEMIBOLD)).center(112)
-        ];
+        let legend = scrollable(legend).height(Length::Shrink);
+        let mut content = row![].spacing(16).align_y(Alignment::Center);
+        if show_ring {
+            let ring = donut_art(&cells, &colors, false);
+            content = content.push(iced::widget::stack![
+                svg(svg::Handle::from_memory(ring.into_bytes()))
+                    .width(124)
+                    .height(124),
+                container(
+                    column![
+                        text("Total").size(12).color(p.muted),
+                        text(self.money(totals.expense)).size(14).font(ui::SEMIBOLD)
+                    ]
+                    .align_x(Alignment::Center)
+                )
+                .center(124)
+            ]);
+        }
         ui::panel(
             "Spending by category",
             jump,
-            row![donut, legend].spacing(22).align_y(Alignment::Center),
+            content.push(
+                container(legend)
+                    .width(Length::Fill)
+                    .max_height(if expanded { 340 } else { 177 }),
+            ),
         )
     }
 
@@ -505,6 +530,11 @@ impl App {
             Some(ui::link("All activity", Message::Go(Page::Transactions))),
             list,
         )
+        .padding([12, 0])
+        .style(|theme| {
+            let palette = ui::palette(theme);
+            ui::box_style(palette.bg, Color::TRANSPARENT, 0.)
+        })
     }
 }
 

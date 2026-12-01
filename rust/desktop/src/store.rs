@@ -25,7 +25,11 @@ impl Store {
         let db = Connection::open(path).map_err(|e| e.to_string())?;
         db.busy_timeout(std::time::Duration::from_secs(3))
             .map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL);")
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL, payload TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS local_link (token TEXT PRIMARY KEY, personal INTEGER NOT NULL, payload TEXT NOT NULL);",
+        )
             .map_err(|e|e.to_string())?;
         let existing = db
             .query_row("SELECT revision,payload FROM ledger WHERE id=1", [], |r| {
@@ -35,6 +39,35 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let (revision, json) = existing.unwrap_or_else(|| (0, include_str!("starter.json").into()));
         Ok((Self { db, revision }, Ledger::from_json(&json)?))
+    }
+    pub fn put_link(
+        &self,
+        token: &str,
+        personal: bool,
+        target: &crate::reporting::LocalTarget,
+    ) -> Result<()> {
+        let payload = serde_json::to_string(target).map_err(crate::stringify)?;
+        self.db
+            .execute(
+                "INSERT INTO local_link(token,personal,payload) VALUES (?1,?2,?3)",
+                params![token, personal, payload],
+            )
+            .map_err(crate::stringify)?;
+        Ok(())
+    }
+
+    pub fn get_link(&self, token: &str, personal: bool) -> Result<crate::reporting::LocalTarget> {
+        let payload: String = self
+            .db
+            .query_row(
+                "SELECT payload FROM local_link WHERE token=?1 AND personal=?2",
+                params![token, personal],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(crate::stringify)?
+            .ok_or("This link is unavailable in the current local ledger.")?;
+        serde_json::from_str(&payload).map_err(crate::stringify)
     }
     pub fn save(&mut self, ledger: &Ledger) -> Result<()> {
         ledger.validate()?;

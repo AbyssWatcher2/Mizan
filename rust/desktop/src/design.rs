@@ -20,6 +20,24 @@ pub const FONTS: [&[u8]; 3] = [
     include_bytes!("../assets/source-sans-3-bold.ttf"),
 ];
 
+pub fn window_icon() -> Option<iced::window::Icon> {
+    let mut decoder = png::Decoder::new(&include_bytes!("../../../dist/icon-192.png")[..]);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    pixels.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => pixels,
+        png::ColorType::Rgb => pixels
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        _ => return None,
+    };
+    iced::window::icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub bg: Color,
@@ -134,18 +152,22 @@ pub fn panel<'a>(
 pub fn primary<'a>(content: impl Into<Element<'a, Message>>) -> Button<'a, Message> {
     button(content).padding([11, 14]).style(|theme, status| {
         let p = palette(theme);
-        let fill = if status == button::Status::Hovered {
-            if p.bg == DARK.bg {
-                color!(0xc0decc)
-            } else {
-                color!(0x184436)
-            }
-        } else {
-            p.accent
+        let dark = p.bg == DARK.bg;
+        let fill = match status {
+            button::Status::Hovered if dark => color!(0xc0decc),
+            button::Status::Hovered => color!(0x184436),
+            button::Status::Pressed if dark => color!(0x87b5a0),
+            button::Status::Pressed => color!(0x12372d),
+            button::Status::Disabled => p.tint,
+            _ => p.accent,
         };
         button::Style {
             background: Some(fill.into()),
-            text_color: p.paper,
+            text_color: if status == button::Status::Disabled {
+                p.muted
+            } else {
+                p.paper
+            },
             border: Border {
                 radius: 9.into(),
                 ..Border::default()
@@ -160,14 +182,19 @@ pub fn secondary<'a>(content: impl Into<Element<'a, Message>>) -> Button<'a, Mes
         let p = palette(theme);
         button::Style {
             background: Some(
-                if status == button::Status::Hovered {
-                    p.tint
-                } else {
-                    p.paper
+                match status {
+                    button::Status::Hovered => p.tint,
+                    button::Status::Pressed => p.border,
+                    button::Status::Disabled => p.bg,
+                    _ => p.paper,
                 }
                 .into(),
             ),
-            text_color: p.ink,
+            text_color: if status == button::Status::Disabled {
+                p.muted
+            } else {
+                p.ink
+            },
             border: Border {
                 radius: 9.into(),
                 color: p.border,
@@ -176,6 +203,70 @@ pub fn secondary<'a>(content: impl Into<Element<'a, Message>>) -> Button<'a, Mes
             ..button::Style::default()
         }
     })
+}
+
+pub fn glyph_label<'a>(name: &str, label: impl Into<String>) -> Element<'a, Message> {
+    action_label(name, label, false)
+}
+
+pub fn primary_glyph<'a>(name: &str, label: impl Into<String>) -> Button<'a, Message> {
+    primary(action_label(name, label, true))
+}
+
+fn action_label<'a>(name: &str, label: impl Into<String>, on_accent: bool) -> Element<'a, Message> {
+    row![
+        svg(svg::Handle::from_memory(format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="{}"/></svg>"#,
+            icon_paths::path(name)
+        ).into_bytes())).width(16).height(16).style(move |theme, _| {
+            let p = palette(theme);
+            svg::Style {color: Some(if on_accent { p.paper } else { p.accent })}
+        }),
+        text(label.into()).font(SEMIBOLD).size(15)
+    ].spacing(7).align_y(Alignment::Center).into()
+}
+
+pub fn glyph_button<'a>(
+    name: &str,
+    label: impl Into<String>,
+    selected: bool,
+) -> Button<'a, Message> {
+    let control = secondary(glyph_label(name, label));
+    if selected {
+        control.style(|theme, _| {
+            let p = palette(theme);
+            button::Style {
+                background: Some(p.tint.into()),
+                text_color: p.accent,
+                border: Border {
+                    color: p.accent,
+                    width: 1.,
+                    radius: 9.into(),
+                },
+                ..button::Style::default()
+            }
+        })
+    } else {
+        control
+    }
+}
+
+pub fn text_action<'a>(name: &str, label: impl Into<String>) -> Button<'a, Message> {
+    button(glyph_label(name, label))
+        .padding([5, 7])
+        .style(|theme, status| {
+            let p = palette(theme);
+            button::Style {
+                background: match status {
+                    button::Status::Hovered => Some(p.tint.into()),
+                    button::Status::Pressed => Some(p.border.into()),
+                    _ => None,
+                },
+                text_color: p.accent,
+                border: iced::border::rounded(7),
+                ..button::Style::default()
+            }
+        })
 }
 
 pub fn segment(label: &'static str, selected: bool, action: Message) -> Button<'static, Message> {

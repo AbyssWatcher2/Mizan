@@ -189,7 +189,53 @@ pub struct Filter {
     pub project: String,
     pub kind: String,
     pub search: String,
+    #[serde(skip_serializing_if = "Slicers::is_empty")]
+    pub slicers: Slicers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<ReportPoint>,
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Slicers {
+    pub account: Vec<String>,
+    pub category: Vec<String>,
+    pub project: Vec<String>,
+    pub kind: Vec<String>,
+    pub currency: Vec<String>,
+}
+
+impl Slicers {
+    pub fn is_empty(&self) -> bool {
+        self.account.is_empty()
+            && self.category.is_empty()
+            && self.project.is_empty()
+            && self.kind.is_empty()
+            && self.currency.is_empty()
+    }
+
+    pub fn values_mut(&mut self, dimension: &str) -> Option<&mut Vec<String>> {
+        match dimension {
+            "account" => Some(&mut self.account),
+            "category" => Some(&mut self.category),
+            "project" => Some(&mut self.project),
+            "kind" => Some(&mut self.kind),
+            "currency" => Some(&mut self.currency),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReportPoint {
+    pub group: String,
+    pub row: String,
+    #[serde(default)]
+    pub column_group: String,
+    #[serde(default)]
+    pub column: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Tile {
     pub id: String,

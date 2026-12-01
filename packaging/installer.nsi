@@ -1,11 +1,12 @@
 Unicode True
 Name "Mizan"
 BrandingText "CipherVaults"
-VIProductVersion "1.0.0.0"
+!define MIZAN_VERSION "1.1.0"
+VIProductVersion "${MIZAN_VERSION}.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Mizan"
 VIAddVersionKey /LANG=1033 "CompanyName" "CipherVaults"
 VIAddVersionKey /LANG=1033 "FileDescription" "Mizan Setup"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.0.0"
+VIAddVersionKey /LANG=1033 "FileVersion" "${MIZAN_VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Mohamed Sayed"
 OutFile "Mizan-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Mizan"
@@ -13,6 +14,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
+!define MUI_ICON "mizan.ico"
+!define MUI_UNICON "mizan.ico"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -20,17 +23,22 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Mizan"
+  SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "..\target\release\mizan.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortCut "$SMPROGRAMS\Mizan.lnk" "$INSTDIR\mizan.exe"
+  CreateShortCut "$SMPROGRAMS\Mizan.lnk" "$INSTDIR\mizan.exe" "" "$INSTDIR\mizan.exe" 0
+  CreateShortCut "$DESKTOP\Mizan.lnk" "$INSTDIR\mizan.exe" "" "$INSTDIR\mizan.exe" 0
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "DisplayName" "Mizan"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "DisplayVersion" "${MIZAN_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "DisplayIcon" "$INSTDIR\mizan.exe,0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "Publisher" "CipherVaults"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 
 Section "Uninstall"
+  SetShellVarContext current
+  Delete "$DESKTOP\Mizan.lnk"
   Delete "$SMPROGRAMS\Mizan.lnk"
   Delete "$INSTDIR\mizan.exe"
   Delete "$INSTDIR\Uninstall.exe"

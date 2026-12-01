@@ -31,6 +31,14 @@ const glyphs = {
   clock:'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0ZM12 7v5l3 2', info:'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0ZM12 11v5m0-8h.01',
   check:'m5 12 5 5L20 7', edit:'m4 20 1-5L15 5l4 4L9 19z m9-13 4 4', download:'M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5',
 };
+Object.assign(glyphs, {
+  reports:'M4 19V5m0 14h16M8 15l4-5 4 2 4-6', filter:'M3 5h18l-7 8v5l-4 2v-7z',
+  link:'M10 13l4-4m-6 6-2 2a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m4 0 2-2a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0',
+  bookmark:'M6 4h12v16l-6-4-6 4z', upload:'M12 16V4m-4 4 4-4 4 4M4 16v5h16v-5',
+  merge:'M5 5v3a5 5 0 0 0 5 5h9m-4-4 4 4-4 4M5 19v-1a5 5 0 0 1 5-5',
+  back:'M20 12H4m6-6-6 6 6 6', copy:'M8 8h12v12H8zM16 8V4H4v12h4',
+  trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5',
+});
 function icon(name, size = 18) {
   const path = Object.hasOwn(glyphs, name) ? glyphs[name] : glyphs.grid;
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
@@ -73,6 +81,7 @@ function summarize(source,entries) {
   return engine ? calc({op:'summary-ids',ids:entries.map(entry=>entry.id)},source) : legacySummary(source,entries);
 }
 let selectedEntryIds;
+let reportDetail;
 let activityOrder = 'date';
 const activityColumns = new Set(['category','account']);
 function loadPersonal(raw) {
@@ -142,6 +151,8 @@ function changeMode(next) {
   }
   mode = next;
   ledger = mode === 'demo' ? demo : personal;
+  financeWorkspace.setView({report:'Cash flow'});
+  reportDetail=undefined;
   filters = defaultFilters();
   period = cycleKey(today(), ledger.settings.startDay);
   go('home');
@@ -171,18 +182,15 @@ window.addEventListener('storage', event => {
   if (!database && event.key === storageKey) void syncPersonalLedger();
 });
 changes?.addEventListener('message',() => { void syncPersonalLedger(); });
-function go(next) {
+function go(next, route = next, state = null, restore = false) {
   if (view !== next) window.scrollTo(0, 0);
-  if (next !== 'activity') selectedEntryIds = undefined;
+  if (next !== 'activity') {selectedEntryIds=undefined;reportDetail=undefined;}
   view = next;
-  history.replaceState(null, '', `#${view}`);
+  if (!restore && location.hash !== `#${route}`) history.pushState(state, '', `#${route}`);
   render();
   syncPersonalLedger();
 }
-window.addEventListener('hashchange', () => {
-  const next = location.hash.slice(1);
-  if (views.includes(next)) go(next);
-});
+window.addEventListener('hashchange', restoreRoute);
 
 const formatters = new Map();
 function money(value, currency = ledger.settings.currency) {
@@ -214,7 +222,11 @@ function entryCategory(entry) {
   return entry.parts ? 'Split expense' : cat(entry.category)?.name || 'Uncategorized';
 }
 const rowIcon = name => `<span class="row-icon">${icon(name)}</span>`;
-const button = (label, action, type = 'secondary', symbol = '', attrs = '') => `<button type="button" class="${type}" data-action="${action}" ${attrs}>${symbol ? icon(symbol,17) : ''}${e(label)}</button>`;
+const actionIcons = {'new-entry':'plus','edit-account':'wallet','edit-bill':'plan','edit-budget':'plan','edit-goal':'bookmark','edit-project':'briefcase','account-transfer':'transfer','confirm-bill':'check','quick-category':'grid','toggle-split':'merge','refund-entry':'refund','duplicate-entry':'copy','save-existing-favorite':'bookmark','favorite-entry':'bookmark','clear-filters':'filter','csv':'download','backup':'download','restore':'upload','check-update':'clock','personal':'wallet','demo':'plan','copy-entry-link':'link','back-to-report':'back'};
+const button = (label, action, type = 'secondary', symbol = '', attrs = '') => {
+  const glyph=symbol || actionIcons[action] || (action.startsWith('edit-') ? 'edit' : action.startsWith('remove-') || action.startsWith('delete-') ? 'trash' : '');
+  return `<button type="button" class="${type}" data-action="${action}" ${attrs}>${glyph ? icon(glyph,17) : ''}${e(label)}</button>`;
+};
 const iconButton = (label, action, symbol, attrs = '') => `<button type="button" class="icon-btn" data-action="${action}" aria-label="${e(label)}" title="${e(label)}" ${attrs}>${icon(symbol,17)}</button>`;
 const empty = message => `<p class="empty">${e(message)}</p>`;
 const attrId = id => `data-id="${e(id)}"`;
@@ -336,7 +348,7 @@ function render() {
   const sharedNotice = readError && mode === 'personal' ? `<div class="demo"><p>${icon('info',16)}Local data could not be read.</p>${button('Data settings','go','link-btn','',dataView('settings'))}</div>` : '';
   const demoNotice = mode === 'demo' ? `<div class="demo"><p>${icon('info',15)}Sample ledger · changes are temporary</p>${button('Open my ledger','personal','link-btn')}</div>` : '';
   app.innerHTML = `<div class="layout"><aside class="sidebar">${brand()}${button('New entry','new-entry','primary','plus')}<nav class="nav" aria-label="Main navigation">${navs.map(nav).join('')}${engine ? nav(['reports','Reports','insights'])+nav(['finance','Planning workspace','plan']) : ''}</nav><div class="sidebar-bottom">${nav(['settings','Settings','settings'])}<p class="local-note">${icon('lock',14)} Stored on this device</p></div></aside>
-    <header class="mobile-header">${brand()}${iconButton('Settings','go','settings',dataView('settings'))}</header>
+    <header class="mobile-header">${brand()}<div class="inline-actions">${engine ? iconButton('Open Reports','go','reports',dataView('reports')) : ''}${iconButton('Settings','go','settings',dataView('settings'))}</div></header>
     <main id="main">${demoNotice}${sharedNotice}${screens[view]()}</main>
     <nav class="mobile-nav" aria-label="Main navigation">${nav(navs[0])}${nav(navs[1])}${button('','new-entry','primary','plus','aria-label="New entry"')}${nav(navs[3])}${nav(navs[4])}</nav></div>`;
 }
@@ -360,23 +372,24 @@ function spark(entries) {
   const points = totals.map((total,i) => `${i * 340 / Math.max(1,totals.length - 1)},${(delta === 1 ? 51 : 83 - 73 * (total - min) / delta).toFixed(1)}`);
   const chartEnd = bounds < end ? (bounds < start ? start : bounds) : addDays(end,-1);
   const path = points.length <= 1 || hidden ? '0,51 340,51' : points.join(' ');
-  return `<div class="hero-chart"><p class="hero-label">Cumulative cash flow</p><svg class="spark" viewBox="0 0 340 92" preserveAspectRatio="none" role="img" aria-label="${hidden ? 'Amounts hidden' : 'Cash flow over the selected period'}"><defs><linearGradient id="chart-fill" x2="0" y2="1"><stop stop-color="#d9e5ae" stop-opacity=".22"/><stop offset="1" stop-color="#d9e5ae" stop-opacity="0"/></linearGradient></defs><path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#c1d6c226" vector-effect="non-scaling-stroke"/><polygon points="0,92 ${path} 340,92" fill="url(#chart-fill)"/><polyline points="${path}" stroke="#dfe6ad" stroke-width="2" vector-effect="non-scaling-stroke" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg><div class="chart-axis"><span>${e(dateText(start,'short'))}</span><span>${e(dateText(chartEnd,'short'))}</span></div></div>`;
+  return `<div class="hero-chart"><p class="hero-label">Cumulative cash flow</p><svg class="spark" viewBox="0 0 340 92" preserveAspectRatio="none" role="img" aria-label="${hidden ? 'Amounts hidden' : 'Cash flow over the selected period'}"><defs><linearGradient id="chart-fill" x2="0" y2="1"><stop stop-color="#d9e5ae" stop-opacity=".22"/><stop offset="1" stop-color="#d9e5ae" stop-opacity="0"/></linearGradient></defs><path d="M0 24h340M0 53h340M0 83h340" fill="none" stroke="#c1d6c226" vector-effect="non-scaling-stroke"/><polygon points="0,92 ${path} 340,92" fill="url(#chart-fill)"/><polyline points="${path}" stroke="#dfe6ad" stroke-width="2" vector-effect="non-scaling-stroke" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg><div class="chart-axis"><span>${e(dateText(start,'short'))}<br>${amt(0)}</span><span>${e(dateText(chartEnd,'short'))}<br>${amt(totals.at(-1))}</span></div></div>`;
 }
 function cashHero(entries, totals) {
   return `<section class="hero"><span class="hero-orbit" aria-hidden="true"></span><div><p class="hero-label">Net cash flow</p><button class="hero-amount" data-action="drill" data-kind="cashflow" title="View cash flow entries">${e(money(totals.net))}</button><div class="hero-stats"><button data-action="drill" data-kind="income"><span>${icon('down',14)} Income</span><strong class="sign">${e(money(totals.income))}</strong></button><button data-action="drill" data-kind="spending"><span>${icon('up',14)} Expenses</span><strong class="sign">${e(money(totals.expense))}</strong></button></div></div>${spark(entries)}</section>`;
 }
-function breakdown(totals, limit = 5) {
+function breakdown(totals) {
   const sorted = Object.entries(totals.categories).filter(([,value]) => value !== 0).sort((a,b) => b[1] - a[1]);
   if (!sorted.length) return empty('No net spending by category for this period.');
-  const positiveSum = sorted.reduce((sum,[,value]) => sum + Math.max(0,value),0);
+  const hasRing=!ledger.settings.hide && sorted.every(([,value])=>value>0);
   let position = 0;
-  const stops = sorted.filter(([,value]) => value > 0).map(([key,value]) => {
+  const stops = hasRing ? sorted.map(([key,value]) => {
     const start = position;
-    position += 100 * value / positiveSum;
+    position += 100 * value / totals.expense;
     return `${palette[cat(key)?.color || 0]} ${start.toFixed(3)}% ${Math.min(100,position).toFixed(3)}%`;
-  });
-  const rows = sorted.slice(0,limit).map(([key,value]) => `<button class="legend-row" data-action="drill" data-kind="spending" ${attrId(key)}><span class="dot" style="--dot:${palette[cat(key)?.color || 0]}"></span><span class="label">${e(cat(key)?.name || 'Uncategorized')}</span>${amt(value)}</button>`).join('');
-  return `<div class="pie-layout"><div class="donut"${stops.length && !ledger.settings.hide ? ` style="--stops:${stops.join(',')}"` : ''}>${amt(totals.expense)}</div><div class="legend">${rows}</div></div>`;
+  }) : [];
+  const rows = sorted.map(([key,value]) => `<button class="legend-row" data-action="drill" data-kind="spending" ${attrId(key)}><span class="dot" style="--dot:${hasRing ? palette[cat(key)?.color || 0] : 'var(--border)'}"></span><span class="label">${e(cat(key)?.name || 'Uncategorized')}</span>${amt(value)}</button>`).join('');
+  const ring=hasRing ? `<div class="donut" style="--stops:${stops.join(',')}"><span class="donut-total"><small>Total</small>${amt(totals.expense)}</span></div>` : '';
+  return `<div class="${hasRing ? 'pie-layout' : 'chart-breakdown'}">${ring}<div class="legend">${rows}</div></div>`;
 }
 function activityRow(entry) {
   const category = entryCategory(entry);
@@ -407,8 +420,8 @@ function homePage() {
   const recent = sortEntries(entries).slice(0,5);
   const tools = periodControl() + iconButton(ledger.settings.hide ? 'Show amounts' : 'Hide amounts','toggle-hide',ledger.settings.hide ? 'eye-off' : 'eye');
   return heading('Overview',tools) + cashHero(entries,totals)
-    + `<div class="overview-grid">${panel('Spending by category',breakdown(totals,5),button('Insights','go','link-btn','',dataView('insights')))}${panel('Accounts',balanceRows(),button('All accounts','go','link-btn','',dataView('accounts')))}</div>`
-    + `<div class="page-stack">${panel('Recent activity',recent.length ? tableHead + recent.map(activityRow).join('') : empty('No entries for this period.'),button('All activity','go','link-btn','',dataView('activity')))}
+    + `<div class="overview-grid">${panel('Spending by category',breakdown(totals),button('Insights','go','link-btn','',dataView('insights')))}${panel('Accounts',balanceRows(),button('All accounts','go','link-btn','',dataView('accounts')))}</div>`
+    + `<div class="page-stack"><section class="recent-ledger"><div class="panel-head"><h2>Recent activity</h2>${button('All activity','go','link-btn','activity',dataView('activity'))}</div>${recent.length ? tableHead + recent.map(activityRow).join('') : empty('No entries for this period.')}</section>
     <div class="split-grid">${panel('Coming up',upcomingRows(),button('Bills','open-plan','link-btn','','data-plan="bills"'))}${panel('Budget watch',budgetWatch(totals),button('Budgets','open-plan','link-btn','','data-plan="budgets"'))}</div></div>`;
 }
 
@@ -463,7 +476,8 @@ function activityResults() {
   }).join('') + '</div>';
 }
 function activityPage() {
-  return heading('Activity',button('New entry','new-entry','primary','plus')) + `<div class="page-stack">${panel('Transactions',`<form class="filter" id="filters" role="search">
+  const drillSummary=reportDetail ? `<div class="report-detail">${button('Back to report','back-to-report','ghost')}<span>${e(reportDetail.title)} · ${e(money(reportDetail.amount))} in the selected result</span></div>` : '';
+  return heading('Activity',button('New entry','new-entry','primary','plus')) + `<div class="page-stack">${drillSummary}${panel('Transactions',`<form class="filter" id="filters" role="search">
     ${label('Search',textInput('q',filters.q,'type="search" placeholder="Find an entry"'))}
     ${label('Type',select('type',[['','All types'],['expense','Expense'],['income','Income'],['transfer','Transfer'],['refund','Refund'],['spending','Expenses and refunds'],['cashflow','Cash flow']],filters.type))}
     ${label('Category',select('category',[['','All categories'],...ledger.categories.map(c => [c.id,c.name])],filters.category))}
@@ -581,9 +595,10 @@ function insightsPage() {
   const trend = Array.from({length:6},(_,index) => moveMonth(period,index-5)).map(key => [key,summarize(ledger,periodEntries(key))]);
   const max = Math.max(1,...trend.flatMap(([,totals]) => [totals.income,Math.abs(totals.expense)]));
   const bars = trend.map(([key,totals]) => `<div class="trend-month"><div class="trend-bars" aria-hidden="true"><i style="height:${ledger.settings.hide ? 0 : 100 * totals.income / max}%"></i><i style="height:${ledger.settings.hide ? 0 : 100 * Math.abs(totals.expense) / max}%"></i></div>${button(monthText(key,false).split(' ')[0],'set-period','link-btn','',`data-date="${key}" aria-label="${e(`${monthText(key)}, income ${money(totals.income)}, expenses ${money(totals.expense)}`)}"`)}</div>`).join('');
+  const trendValues=`<div class="report-scroll"><table class="report-table"><thead><tr><th scope="col">Period</th><th scope="col">Income</th><th scope="col">Expenses</th></tr></thead><tbody>${trend.map(([key,totals])=>`<tr><th scope="row">${e(cycleLabel(key))}</th><td>${amt(totals.income)}</td><td>${amt(totals.expense)}</td></tr>`).join('')}</tbody></table></div>`;
   return heading('Insights',periodControl()+(engine ? button('Reports','go','secondary','','data-view="reports"') : '')) + `<div class="page-stack">${cashHero(entries,current)}
-    ${panel('Six-period trend',`<div class="trend-legend"><span><i></i>Income</span><span><i></i>Expenses</span></div><div class="trend">${bars}</div>`)}
-    <div class="split-grid">${panel('Spending by category',breakdown(current,Infinity))}${panel('Income sources',sources || empty('No income recorded for this period.'))}</div>
+    ${panel('Six-period trend',`<div class="trend-legend"><span><i></i>Income</span><span><i></i>Expenses</span></div><div class="trend">${bars}</div>${trendValues}`)}
+    <div class="split-grid">${panel('Spending by category',breakdown(current))}${panel('Income sources',sources || empty('No income recorded for this period.'))}</div>
     <div class="split-grid">${panel('Period comparison',changeRows,'',`Versus ${cycleLabel(previousKey)}`)}${panel('Biggest category changes',shiftRows)}</div>
     ${panel('Period review',`<form id="review-form" class="page-stack">${label('Review note',textArea('note',ledger.notes[period] || ''))}<div>${button('Save note','save-note','primary')}</div></form>`,'','Keep a note about anything unusual this period.')}</div>`;
 }
@@ -618,7 +633,7 @@ function showDialog(title, content, onSubmit, options = {}) {
   const { submit = 'Save', actions = '', focus = 'input:not([type=checkbox]), select, textarea' } = options;
   modalSubmit = onSubmit;
   dialog.innerHTML = `<div class="modal-inner"><header class="modal-head"><h2 id="dialog-title">${e(title)}</h2>${iconButton('Close','close','close')}</header>
-    <form id="dialog-form" class="modal-body">${content}<p class="form-error" role="alert" hidden></p><footer class="modal-foot">${actions}${onSubmit ? `<button type="submit" class="primary">${e(submit)}</button>` : ''}</footer></form></div>`;
+    <form id="dialog-form" class="modal-body">${content}<p class="form-error" role="alert" hidden></p><footer class="modal-foot">${actions}${onSubmit ? `<button type="submit" class="primary">${icon('check',17)}${e(submit)}</button>` : ''}</footer></form></div>`;
   if (!dialog.open) dialog.showModal();
   if (focus) dialog.querySelector(focus)?.focus({preventScroll:true});
 }
@@ -693,12 +708,12 @@ function drawEntry(keepFocus = false) {
   const rate = (Object.hasOwn(draft,'rate') ? draft.rate : (refundOriginal || values).foreign?.rate) ?? lastRate;
   const currencyField = locked
     ? `<div class="field"><span>Currency</span><strong>${e(currency)}</strong></div>`
-    : label('Currency',select('entryCurrency',entryCurrencyOptions(base).map(c => [c,c]),currency));
+    : label('Currency',select('entryCurrency',entryCurrencyOptions(base).map(c => [c,c]),currency,'aria-label="Currency"'));
   const rateField = currency === base ? '' : locked
     ? `<p class="small muted">1 ${e(currency)} = ${e(rate)} ${e(base)}</p>`
     : label(`Exchange rate (1 ${currency} in ${base})`,textInput('exchangeRate',rate || '', 'inputmode="decimal" maxlength="18" required'));
   const favorites = !existing && !source && !refundOriginal && ledger.favorites.length ? `<div class="inline-actions"><span class="small muted">Favorites</span>${ledger.favorites.slice(0,5).map(f => idButton(f.name,'favorite-entry',f.id,'ghost')).join('')}${ledger.favorites.length > 5 ? button('All favorites','entry-settings','link-btn') : ''}</div>` : '';
-  const choices = source || refundOriginal ? '' : `<div class="entry-type" role="group" aria-label="Entry type">${[['expense','Expense'],['income','Income'],['transfer','Transfer']].map(([key,title]) => `<button type="button" data-action="entry-type" data-kind="${key}" aria-pressed="${key === type}" ${key === 'transfer' && ledger.accounts.length < 2 ? 'disabled title="Add another account to make a transfer"' : ''} ${(linkedRefunds(existing).length || existing?.billId) && key !== existing?.type ? 'disabled' : ''}>${title}</button>`).join('')}</div>`;
+  const choices = source || refundOriginal ? '' : `<div class="entry-type" role="group" aria-label="Entry type">${[['expense','Expense','up'],['income','Income','down'],['transfer','Transfer','transfer']].map(([key,title,glyph]) => `<button type="button" data-action="entry-type" data-kind="${key}" aria-pressed="${key === type}" ${key === 'transfer' && ledger.accounts.length < 2 ? 'disabled title="Add another account to make a transfer"' : ''} ${(linkedRefunds(existing).length || existing?.billId) && key !== existing?.type ? 'disabled' : ''}>${icon(glyph,15)}${title}</button>`).join('')}</div>`;
   const accounts = accountOptions();
   const recentAccount = engine ? sortEntries(ledger.transactions)[0]?.account : undefined;
   const sourceAccount = values.account || recentAccount || accounts[0]?.[0];
@@ -711,21 +726,23 @@ function drawEntry(keepFocus = false) {
     ${!partList && recentCategories.length ? `<div class="inline-actions"><span class="small muted">Recent</span>${recentCategories.map(id => idButton(cat(id).name,'quick-category',id,'ghost')).join('')}</div>` : ''}
     ${type === 'expense' ? (partList ? `<div><p class="small muted">Split across categories</p><div id="split-rows">${partList.map(splitRow).join('')}</div><div class="inline-actions">${button('Add category row','add-split-row','secondary','plus')}${button('Use one category','toggle-split','ghost')}</div></div>` : button('Split expense','toggle-split','ghost')) : ''}`;
   const editingTools = existing ? [
+    button('Copy entry link','copy-entry-link','ghost','link',attrId(existing.id)),
     ...(existing.type === 'expense' ? [button('Refund','refund-entry','ghost')] : []),
     ...(existing.type !== 'refund' ? [button('Duplicate','duplicate-entry','ghost'),button('Save favorite','save-existing-favorite','ghost')] : []),
   ].join('') : '';
   const otherRefunds = refundOriginal ? linkedRefunds(refundOriginal).filter(item => item.id !== existing?.id) : [];
   const remaining = refundOriginal ? enteredAmount(refundOriginal) - otherRefunds.reduce((sum,item) => sum + enteredAmount(item),0) : 0;
   const remainingBase = refundOriginal ? refundOriginal.amount - otherRefunds.reduce((sum,item) => sum + item.amount,0) : 0;
-  const content = `${favorites}${choices}<div class="entry-money">${label('Amount',amountInput('amount',entered?.amount ?? values.amount ?? (refundOriginal ? remaining : undefined)),'entry-amount')}${currencyField}</div>${rateField}
-    ${engine && currency !== base && !locked ? '<p id="entry-conversion" class="small muted"></p>' : ''}
+  const content = `${choices}<div class="entry-money">${label('Amount',amountInput('amount',entered?.amount ?? values.amount ?? (refundOriginal ? remaining : undefined)),'entry-amount')}${currencyField}</div>${rateField}
+    ${engine && currency !== base && !locked ? '<p id="entry-conversion" class="small muted" aria-live="polite"></p>' : ''}
     ${refundOriginal ? `<p class="small muted">${e(money(remaining,currency))} available to refund.</p>` : ''}
     <div class="form-grid">${label(type === 'transfer' ? 'From account' : 'Account',select('account',accounts,sourceAccount,'required'))}${categoryField}</div>${categoryExtras}
     <div class="form-grid">${label('Description',textInput('name',values.name || '','maxlength="100" placeholder="Optional"'))}${label('Date',dateInput('date',values.date || today()))}</div>
+    <details class="entry-details" ${values.note || values.project || values.favorite || existing ? 'open' : ''}><summary>${icon('plan',16)}More details</summary>${favorites}
     ${type === 'expense' || type === 'income' ? label('Trip or project',select('project',[['','None'],...projectOptions()],values.project || '')) : ''}
     ${label('Note',textArea('note',values.note || ''))}
     ${!existing && !source && type !== 'refund' ? `<label class="check"><input type="checkbox" name="favorite" ${values.favorite ? 'checked' : ''}> Save as a favorite</label>` : ''}
-    ${editingTools ? `<div class="inline-actions">${editingTools}</div>` : ''}`;
+    ${editingTools ? `<div class="inline-actions">${editingTools}</div>` : ''}</details>`;
   const title = existing ? 'Edit entry' : source ? 'Confirm occurrence' : refundOriginal ? 'Record refund' : isDuplicate ? 'Duplicate entry' : 'New entry';
   showDialog(title,content,async data => {
     if (engine && existing) calc({op:'check-edit',id:existing.id});
@@ -1022,16 +1039,79 @@ function postBill(id, due) {
 }
 function drill(kind,id) {
   selectedEntryIds = undefined;
+  reportDetail = undefined;
   filters = defaultFilters();
   if (['spending','income','cashflow'].includes(kind)) { filters.range = 'period'; filters.type = kind; }
   if ((kind === 'spending' || kind === 'income') && id) filters.category = id;
   if (kind === 'account' || kind === 'project') filters[kind] = id;
   go('activity');
 }
+const linkPrefix = 'mizan-local-link-v1-';
+async function copyLocalLink(target) {
+  const token=crypto.randomUUID();
+  localStorage.setItem(linkPrefix+token,JSON.stringify({...target,mode}));
+  const url=new URL(location.href);
+  url.hash='link/'+token;
+  try {
+    await navigator.clipboard.writeText(url.href);
+    notify('Local link copied.');
+  } catch {
+    if (dialog.open) {
+      const input=document.createElement('input');
+      input.value=url.href;
+      input.readOnly=true;
+      input.setAttribute('aria-label','Local link');
+      dialog.querySelector('.modal-foot').prepend(input);
+      input.select();
+    } else {
+      showDialog('Local report link',label('Copy this link',textInput('link',url.href,'readonly')));
+      dialog.querySelector('input')?.select();
+    }
+  }
+}
+function restoreRoute() {
+  const route=location.hash.slice(1);
+  if (dialog.open) dialog.close();
+  try {
+    if (route.startsWith('link/')) {
+      const token=route.slice(5);
+      const target=/^[a-f0-9-]{36}$/i.test(token) && JSON.parse(localStorage.getItem(linkPrefix+token));
+      if (!target || target.mode!==mode) throw new Error('This link is unavailable in the current local ledger.');
+      if (target.kind==='report' && engine) {
+        financeWorkspace.setView(target.view);
+        go('reports',route,null,true);
+      } else if (target.kind==='entry') {
+        const entry=txn(target.id);
+        if (!entry) throw new Error('This entry is missing from your local ledger.');
+        go('activity',route,null,true);
+        showEntry({existing:entry});
+      } else {
+        throw new Error('This link is unavailable.');
+      }
+    } else if (route==='report-entries' && history.state?.detail) {
+      reportDetail=history.state.detail;
+      selectedEntryIds=new Set(reportDetail.ids);
+      filters=defaultFilters();
+      go('activity',route,null,true);
+    } else {
+      reportDetail=undefined;
+      selectedEntryIds=undefined;
+      go(views.includes(route) ? route : 'home',route,null,true);
+    }
+  } catch(error) {
+    render();
+    notify(error.message);
+  }
+}
 const financeWorkspace = workspace({
-  e,button,panel,heading,label,select,textInput,dateInput,textArea,showDialog,empty,
+  e,button,panel,heading,label,select,textInput,dateInput,textArea,showDialog,empty,icon,copyLink:copyLocalLink,
   get:()=>ledger,calc,update,render,download,money,notify,put,drop,dialog,
-  drill:ids=>{selectedEntryIds=new Set(ids);filters=defaultFilters();go('activity');},
+  drill:(detail,report)=>{
+    reportDetail={...detail,report};
+    selectedEntryIds=new Set(detail.ids);
+    filters=defaultFilters();
+    go('activity','report-entries',{detail:reportDetail});
+  },
   snapshot:()=>storedSnapshot,replace:(next,message,expected)=>save(next,message,true,expected),
   personal:()=>mode === 'personal',
 });
@@ -1055,13 +1135,18 @@ const actions = {
     },{actions:button('Back to entry','entry-category-back','ghost')});
   },
   'edit-entry': target => showEntry({existing:txn(target.dataset.id)}),
+  'copy-entry-link': target => copyLocalLink({kind:'entry',id:target.dataset.id}),
+  'back-to-report': () => {
+    if (location.hash==='#report-entries' && history.state?.detail) history.back();
+    else if (reportDetail) {financeWorkspace.setView(reportDetail.report);go('reports');}
+  },
   'open-plan': target => { plan = target.dataset.plan; go('plan'); document.querySelector(`#tab-${plan}`)?.focus({preventScroll:true}); },
   'toggle-hide': () => update(next => { next.settings.hide = !next.settings.hide; }),
   personal: () => changeMode('personal'),
   demo: () => changeMode('demo'),
   close: () => dialog.close(),
   drill: target => drill(target.dataset.kind,target.dataset.id),
-  'clear-filters': () => { selectedEntryIds=undefined; filters = defaultFilters(); render(); },
+  'clear-filters': () => { selectedEntryIds=reportDetail ? new Set(reportDetail.ids) : undefined; filters = defaultFilters(); render(); },
   'edit-account': target => editAccount(target.dataset.id),
   'edit-bill': target => editBill(target.dataset.id),
   'edit-budget': target => editBudget(target.dataset.id),
@@ -1295,5 +1380,6 @@ dialog.addEventListener('close', () => {
   syncPersonalLedger();
   reloadWhenReady();
 });
-render();
+if (location.hash.startsWith('#link/') || location.hash==='#report-entries') restoreRoute();
+else render();
 startUpdateChecks();

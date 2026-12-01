@@ -21,7 +21,7 @@ test('the app renders navigation and posts entries into persistent local storage
     },
     localStorage:{getItem:key => storage.get(key) ?? null,setItem:(key,value) => storage.set(key,value)},
     location:{hash:''},
-    history:{replaceState(_state,_title,url) { location.hash = url; }},
+    history:{pushState(_state,_title,url) { location.hash = url; }},
     window:{scrollTo() {},addEventListener() {}},
   });
   const originalFormData = globalThis.FormData;

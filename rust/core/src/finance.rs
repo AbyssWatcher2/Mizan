@@ -180,29 +180,75 @@ fn facts(ledger: &Ledger) -> Vec<Fact<'_>> {
     }
     rows
 }
-fn matches_fact(row: &Fact<'_>, filter: &Filter, query: &str) -> bool {
+fn report_key<'a>(dimension: &str, row: &'a Fact<'_>) -> std::borrow::Cow<'a, str> {
+    match dimension {
+        "day" => row.entry.date.to_string().into(),
+        "month" => row.entry.date.format("%Y-%m").to_string().into(),
+        "category" => row.category.into(),
+        "account" => row.entry.account.as_str().into(),
+        "project" => row.project.into(),
+        "type" => row.entry.kind.as_str().into(),
+        _ => "Total".into(),
+    }
+}
+
+fn includes(values: &[String], value: &str) -> bool {
+    values.is_empty() || values.iter().any(|selected| selected == value)
+}
+
+fn account_selected(filter: &Filter, id: &str) -> bool {
+    (filter.account.is_empty() || filter.account == id) && includes(&filter.slicers.account, id)
+}
+
+fn matches_kind(kind: &str, entry_kind: &str) -> bool {
+    kind.is_empty()
+        || kind == entry_kind
+        || (kind == "spending" && matches!(entry_kind, "expense" | "refund"))
+        || (kind == "cashflow" && entry_kind != "transfer")
+}
+
+fn matches_fact(row: &Fact<'_>, filter: &Filter, query: &str, base: &str) -> bool {
     let entry = row.entry;
     filter.from.is_none_or(|date| entry.date >= date)
         && filter.through.is_none_or(|date| entry.date <= date)
-        && (filter.account.is_empty()
-            || filter.account == entry.account
-            || entry.to.as_ref() == Some(&filter.account))
+        && (account_selected(filter, &entry.account)
+            || entry
+                .to
+                .as_deref()
+                .is_some_and(|id| account_selected(filter, id)))
         && (filter.category.is_empty() || filter.category == row.category)
+        && includes(&filter.slicers.category, row.category)
         && (filter.project.is_empty() || filter.project == row.project)
-        && (filter.kind.is_empty()
-            || filter.kind == entry.kind
-            || (filter.kind == "spending" && matches!(entry.kind.as_str(), "expense" | "refund"))
-            || (filter.kind == "cashflow" && entry.kind != "transfer"))
+        && includes(&filter.slicers.project, row.project)
+        && matches_kind(&filter.kind, &entry.kind)
+        && (filter.slicers.kind.is_empty()
+            || filter
+                .slicers
+                .kind
+                .iter()
+                .any(|kind| matches_kind(kind, &entry.kind)))
+        && includes(
+            &filter.slicers.currency,
+            entry.foreign.as_ref().map_or(base, |f| &f.currency),
+        )
+        && filter.point.as_ref().is_none_or(|point| {
+            report_key(&point.group, row) == point.row
+                && (matches!(point.column_group.as_str(), "" | "none")
+                    || report_key(&point.column_group, row) == point.column)
+        })
         && (query.is_empty()
             || entry.name.to_lowercase().contains(query)
             || entry.note.to_lowercase().contains(query))
 }
 pub fn summarize(ledger: &Ledger, filter: &Filter) -> Totals {
-    totals_from_facts(
-        facts(ledger)
-            .into_iter()
-            .filter(|f| matches_fact(f, filter, &filter.search.to_lowercase())),
-    )
+    totals_from_facts(facts(ledger).into_iter().filter(|f| {
+        matches_fact(
+            f,
+            filter,
+            &filter.search.to_lowercase(),
+            &ledger.settings.currency,
+        )
+    }))
 }
 pub fn summarize_ids(ledger: &Ledger, ids: &BTreeSet<&str>) -> Totals {
     totals_from_facts(
@@ -238,7 +284,7 @@ pub fn entry_ids(ledger: &Ledger, filter: &Filter) -> Vec<String> {
     let query = filter.search.to_lowercase();
     facts(ledger)
         .into_iter()
-        .filter(|f| matches_fact(f, filter, &query))
+        .filter(|f| matches_fact(f, filter, &query, &ledger.settings.currency))
         .map(|f| f.entry.id.clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -251,6 +297,31 @@ pub struct Cell {
     pub amount: i64,
     pub ids: Vec<String>,
 }
+/// Filters outside a snapshot or budget measure's scope are left to the transaction tiles.
+pub fn interactive_report_filter(filter: &Filter, measure: &str) -> Filter {
+    let mut filter = filter.clone();
+    if matches!(
+        measure,
+        "balance" | "net worth" | "debt" | "budget variance"
+    ) {
+        filter.point = None;
+        filter.kind.clear();
+        filter.search.clear();
+        filter.project.clear();
+        filter.slicers.project.clear();
+        filter.slicers.kind.clear();
+        filter.slicers.currency.clear();
+        if measure == "budget variance" {
+            filter.account.clear();
+            filter.slicers.account.clear();
+        } else {
+            filter.category.clear();
+            filter.slicers.category.clear();
+        }
+    }
+    filter
+}
+
 pub fn report(
     ledger: &Ledger,
     filter: &Filter,
@@ -265,6 +336,14 @@ pub fn report(
     {
         return fail("Unsupported report options.");
     }
+    if filter
+        .from
+        .zip(filter.through)
+        .is_some_and(|(from, through)| from > through)
+    {
+        return fail("The start date must be on or before the end date.");
+    }
+    let filter = &interactive_report_filter(filter, measure);
     let query = filter.search.to_lowercase();
     let mut cells = BTreeMap::<(String, String), (i64, BTreeSet<String>)>::new();
     let range_end = filter.through.unwrap_or(today);
@@ -278,17 +357,17 @@ pub fn report(
             return fail("Balance measures can be grouped by date or account.");
         }
         let mut insert = |label: &str, date| {
-            let selected = if group == "account" {
-                label
-            } else {
-                &filter.account
-            };
-            let accounts = ledger
-                .accounts
-                .iter()
-                .filter(|a| selected.is_empty() || a.id == selected);
+            let selected =
+                |id: &str| account_selected(filter, id) && (group != "account" || id == label);
+            let accounts = ledger.accounts.iter().filter(|a| selected(&a.id));
             let value = match measure {
-                "net worth" if selected.is_empty() => net_worth(ledger, date),
+                "net worth"
+                    if group != "account"
+                        && filter.account.is_empty()
+                        && filter.slicers.account.is_empty() =>
+                {
+                    net_worth(ledger, date)
+                }
                 "debt" => accounts
                     .filter(|a| matches!(a.kind.as_str(), "card" | "loan"))
                     .map(|a| -balance(ledger, &a.id, Some(date)).min(0))
@@ -300,9 +379,7 @@ pub fn report(
                 .iter()
                 .filter(|t| {
                     t.date <= date
-                        && (selected.is_empty()
-                            || t.account == selected
-                            || t.to.as_deref() == Some(selected))
+                        && (selected(&t.account) || t.to.as_deref().is_some_and(selected))
                 })
                 .map(|t| t.id.clone())
                 .collect();
@@ -324,7 +401,7 @@ pub fn report(
             for account in ledger
                 .accounts
                 .iter()
-                .filter(|a| filter.account.is_empty() || a.id == filter.account)
+                .filter(|a| account_selected(filter, &a.id))
             {
                 insert(&account.id, actual_end);
             }
@@ -355,21 +432,18 @@ pub fn report(
         {
             return fail("Budget variance supports the ledger, month, or category grouping.");
         }
-        let key = |dimension: &str, row: &Fact<'_>| match dimension {
-            "day" => row.entry.date.to_string(),
-            "month" if budget => cycle_start(row.entry.date, ledger.settings.start_day)
-                .format("%Y-%m")
-                .to_string(),
-            "month" => row.entry.date.format("%Y-%m").to_string(),
-            "category" => row.category.into(),
-            "account" => row.entry.account.clone(),
-            "project" => row.project.into(),
-            "type" => row.entry.kind.clone(),
-            _ => "Total".into(),
+        let key = |dimension: &str, row: &Fact<'_>| {
+            if dimension == "month" && budget {
+                cycle_start(row.entry.date, ledger.settings.start_day)
+                    .format("%Y-%m")
+                    .to_string()
+            } else {
+                report_key(dimension, row).into_owned()
+            }
         };
         for row in facts(ledger)
             .into_iter()
-            .filter(|f| matches_fact(f, filter, &query))
+            .filter(|f| matches_fact(f, filter, &query, &ledger.settings.currency))
         {
             let amount = match (measure, row.entry.kind.as_str()) {
                 ("income" | "cash flow", "income")
@@ -399,6 +473,9 @@ pub fn report(
             let through = cycle_start(range_end, ledger.settings.start_day);
             while cycle <= through {
                 for budget_row in &ledger.budgets {
+                    if !includes(&filter.slicers.category, &budget_row.category) {
+                        continue;
+                    }
                     if group == "category" {
                         if budget_row.category.is_empty()
                             || (!filter.category.is_empty()
@@ -406,7 +483,9 @@ pub fn report(
                         {
                             continue;
                         }
-                    } else if budget_row.category != filter.category {
+                    } else if (filter.slicers.category.is_empty() || !filter.category.is_empty())
+                        && budget_row.category != filter.category
+                    {
                         continue;
                     }
                     let row = match group {

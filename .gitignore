@@ -1,2 +1,4 @@
 /target/
 /dist/engine/
+/node_modules/
+/packaging/Mizan-Setup.exe

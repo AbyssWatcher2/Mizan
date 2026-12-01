@@ -52,6 +52,11 @@ jobs:
           Install-Mizan
           $publisher = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mizan').Publisher
           if ($publisher -ne 'CipherVaults') { throw 'Mizan publisher metadata is missing.' }
+          $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Mizan.lnk'
+          if (!(Test-Path -LiteralPath $desktopLink)) { throw 'Mizan desktop shortcut is missing.' }
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut($desktopLink)
+          if ($shortcut.TargetPath -ne $exe -or $shortcut.IconLocation -ne "$exe,0") { throw 'Mizan desktop shortcut does not point to the installed app and icon.' }
           Test-Mizan 'create'
           Install-Mizan
           Test-Mizan 'verify'

@@ -10,5 +10,10 @@ mizan-core = { path = "../core" }
 rfd = "0.15"
 rusqlite = { version = "0.34", features = ["bundled"] }
 serde_json.workspace = true
+serde.workspace = true
 getrandom = "0.3"
 uuid = { version = "1", features = ["v4"] }
+png = "0.17"
+
+[target.'cfg(windows)'.build-dependencies]
+cc = "1"
